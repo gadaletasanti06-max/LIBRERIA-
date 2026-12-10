@@ -1,0 +1,242 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, .font-display {
+    font-family: var(--font-serif);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html.dark {
+  color-scheme: dark;
+  background-color: #121210;
+  color: #f4f1ea;
+}
+
+html.dark body,
+html.dark .bg-\[\#FAF9F6\] {
+  background-color: #121210;
+}
+
+html.dark .bg-white:not(.qr-surface):not(.gsi-material-button) {
+  background-color: #1c1b18;
+}
+
+html.dark .bg-\[\#EFECE5\],
+html.dark .hover\:bg-\[\#EFECE5\]:hover {
+  background-color: #272520;
+}
+
+html.dark .read-only\:bg-\[\#EFECE5\]\/60:read-only {
+  background-color: rgba(39, 37, 32, 0.72);
+}
+
+html.dark .bg-\[\#F2F6F3\],
+html.dark .hover\:bg-\[\#F2F6F3\]:hover {
+  background-color: #162b21;
+}
+
+html.dark .hover\:bg-\[\#FAF9F6\]:hover {
+  background-color: #21201c;
+}
+
+html.dark .border-\[\#E7E5E0\],
+html.dark .divide-\[\#E7E5E0\] > :not(:last-child) {
+  border-color: #2e2c27;
+}
+
+html.dark .border-\[\#D6D3CD\] {
+  border-color: #3d3a33;
+}
+
+html.dark .border-\[\#C7C3BA\] {
+  border-color: #4a463e;
+}
+
+html.dark .border-\[\#D4E2D9\] {
+  border-color: #254435;
+}
+
+html.dark .text-\[\#141413\],
+html.dark .hover\:text-\[\#141413\]:hover {
+  color: #f4f1ea;
+}
+
+html.dark .text-\[\#292524\] {
+  color: #e2ddd3;
+}
+
+html.dark .text-\[\#57534E\] {
+  color: #b3ada3;
+}
+
+html.dark .text-\[\#78716C\],
+html.dark .placeholder\:text-\[\#78716C\]::placeholder {
+  color: #8e887e;
+}
+
+html.dark .bg-\[\#1B4332\] {
+  background-color: #245c44;
+}
+
+html.dark .hover\:bg-\[\#143326\]:hover {
+  background-color: #1b4332;
+}
+
+html.dark .text-\[\#1B4332\] {
+  color: #5cc997;
+}
+
+html.dark .border-\[\#1B4332\] {
+  border-color: #40916c;
+}
+
+html.dark .hover\:border-\[\#1B4332\]\/40:hover {
+  border-color: rgba(92, 201, 151, 0.45);
+}
+
+html.dark .focus\:border-\[\#1B4332\]:focus {
+  border-color: #5cc997;
+}
+
+html.dark .text-\[\#B45309\] {
+  color: #fbbf24;
+}
+
+html.dark .text-\[\#991B1B\],
+html.dark .text-\[\#B91C1C\],
+html.dark .hover\:text-\[\#B91C1C\]:hover {
+  color: #fca5a5;
+}
+
+html.dark .bg-\[\#FEF2F2\] {
+  background-color: rgba(127, 29, 29, 0.28);
+}
+
+html.dark .border-\[\#FECACA\] {
+  border-color: #7f1d1d;
+}
+
+html.dark .bg-\[\#141413\] {
+  background-color: #2d2b26;
+}
+
+html.dark .qr-surface {
+  background-color: #ffffff;
+  color: #141413;
+}
+
+.gsi-material-button {
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  background-color: #ffffff;
+  background-image: none;
+  border: 1px solid #747775;
+  border-radius: 20px;
+  box-sizing: border-box;
+  color: #1f1f1f;
+  cursor: pointer;
+  font-family: "Roboto", var(--font-sans);
+  font-size: 14px;
+  height: 40px;
+  letter-spacing: 0.25px;
+  outline: none;
+  overflow: hidden;
+  padding: 0 16px;
+  position: relative;
+  text-align: center;
+  transition: background-color 0.218s, border-color 0.218s, box-shadow 0.218s;
+  vertical-align: middle;
+  white-space: nowrap;
+  width: auto;
+  max-width: 400px;
+  min-width: min-content;
+}
+
+.gsi-material-button .gsi-material-button-icon {
+  height: 20px;
+  margin-right: 12px;
+  min-width: 20px;
+  width: 20px;
+}
+
+.gsi-material-button .gsi-material-button-content-wrapper {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  height: 100%;
+  justify-content: center;
+  position: relative;
+  width: 100%;
+}
+
+.gsi-material-button .gsi-material-button-contents {
+  flex-grow: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+
+.gsi-material-button .gsi-material-button-state {
+  transition: opacity 0.218s;
+  bottom: 0;
+  left: 0;
+  opacity: 0;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
+.gsi-material-button:disabled {
+  cursor: default;
+  background-color: #ffffff61;
+  border-color: #1f1f1f1f;
+}
+
+.gsi-material-button:disabled .gsi-material-button-contents,
+.gsi-material-button:disabled .gsi-material-button-icon {
+  opacity: 0.38;
+}
+
+.gsi-material-button:not(:disabled):hover {
+  box-shadow: 0 1px 2px 0 rgba(60, 64, 67, 0.3), 0 1px 3px 1px rgba(60, 64, 67, 0.15);
+}
+
+.gsi-material-button:not(:disabled):hover .gsi-material-button-state {
+  background-color: #303030;
+  opacity: 0.08;
+}
+
+.gsi-material-button:not(:disabled):active .gsi-material-button-state,
+.gsi-material-button:not(:disabled):focus .gsi-material-button-state {
+  background-color: #303030;
+  opacity: 0.12;
+}

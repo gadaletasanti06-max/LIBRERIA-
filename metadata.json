@@ -1,0 +1,6 @@
+{
+  "name": "Librería Folio Sur",
+  "description": "Plataforma integral de librería con esquema relacional normalizado, recomendador literario con Gemini y documentación técnica para defensa de tesis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

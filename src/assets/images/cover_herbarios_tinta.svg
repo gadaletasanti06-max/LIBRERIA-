@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ECE6DA" />
+      <stop offset="100%" stop-color="#DDD4C3" />
+    </linearGradient>
+    <linearGradient id="cover" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#2D3448" />
+      <stop offset="100%" stop-color="#1E2331" />
+    </linearGradient>
+  </defs>
+
+  <!-- Studio surface backdrop -->
+  <rect width="600" height="800" fill="url(#bg)" />
+  <ellipse cx="312" cy="712" rx="195" ry="20" fill="#141413" opacity="0.14" />
+
+  <!-- Book spine & page block -->
+  <rect x="115" y="108" width="372" height="588" rx="6" fill="#F5F1E8" stroke="#C8BFA9" stroke-width="2" />
+  <rect x="102" y="100" width="372" height="588" rx="6" fill="url(#cover)" />
+  <rect x="102" y="100" width="22" height="588" rx="3" fill="#151924" opacity="0.55" />
+  <line x1="126" y1="100" x2="126" y2="688" stroke="#9A8357" stroke-opacity="0.35" stroke-width="1.5" />
+
+  <!-- Gold hairline botanical frame -->
+  <rect x="150" y="142" width="296" height="504" fill="none" stroke="#C6A96C" stroke-width="1.5" stroke-opacity="0.7" />
+  <rect x="158" y="150" width="280" height="488" fill="#F4EFE4" />
+
+  <!-- Herbarium specimen ink illustration -->
+  <g stroke="#1B4332" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- Main stem -->
+    <path d="M298 552 C296 470 302 380 296 232" stroke-width="2.8" />
+    <!-- Left & right fern/herbarium leaves -->
+    <path d="M297 500 C258 484 226 468 202 444 C236 446 272 464 297 492 Z" fill="#1B4332" fill-opacity="0.18" stroke-width="1.8" />
+    <path d="M298 486 C338 468 370 448 394 422 C358 428 326 448 298 478 Z" fill="#1B4332" fill-opacity="0.18" stroke-width="1.8" />
+
+    <path d="M297 440 C252 422 216 398 190 368 C228 374 268 398 297 432 Z" fill="#2D6A4F" fill-opacity="0.22" stroke-width="1.8" />
+    <path d="M298 424 C342 404 378 378 402 346 C364 356 326 382 298 416 Z" fill="#2D6A4F" fill-opacity="0.22" stroke-width="1.8" />
+
+    <path d="M297 378 C258 360 226 336 206 306 C240 314 272 338 297 370 Z" fill="#1B4332" fill-opacity="0.16" stroke-width="1.8" />
+    <path d="M298 362 C336 344 366 318 386 288 C352 298 322 324 298 354 Z" fill="#1B4332" fill-opacity="0.16" stroke-width="1.8" />
+
+    <path d="M296 318 C264 302 240 282 224 256 C252 266 276 286 296 312 Z" fill="#2D6A4F" fill-opacity="0.2" stroke-width="1.6" />
+    <path d="M296 306 C328 288 352 268 368 242 C340 254 316 274 296 300 Z" fill="#2D6A4F" fill-opacity="0.2" stroke-width="1.6" />
+
+    <!-- Crown bud -->
+    <path d="M296 232 C284 212 288 192 296 178 C306 192 308 212 296 232 Z" fill="#9A7B4F" fill-opacity="0.35" stroke="#5A462C" stroke-width="1.6" />
+  </g>
+
+  <!-- Pressed paper tape & specimen index marks -->
+  <rect x="260" y="514" width="76" height="14" rx="2" transform="rotate(-6 298 521)" fill="#D9C8A6" opacity="0.82" />
+  <line x1="186" y1="584" x2="410" y2="584" stroke="#9A8357" stroke-width="1.2" />
+  <text x="298" y="610" text-anchor="middle" font-family="Georgia, serif" font-size="14" letter-spacing="3" fill="#2D3448">HERBARIOS DE TINTA</text>
+  <text x="298" y="628" text-anchor="middle" font-family="monospace" font-size="10" letter-spacing="2" fill="#6B6257">PRENSA AUSTRAL · 2025</text>
+</svg>
