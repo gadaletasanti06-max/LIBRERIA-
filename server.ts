@@ -37,8 +37,12 @@ import type { AuthUser, UserRole } from './src/types/bookstore.ts';
 import {
   computeAdminAnalyticsSummary,
   computeInventoryMetrics,
+  isSafeImageUrl,
+  LOW_STOCK_THRESHOLD,
+  slugifyCategoryName,
   validateAdminLoginInput,
   validateAdminRegisterInput,
+  validateBookEditInput,
   validateLoginInput,
   validateNewBookInput,
   validateRegisterInput,
@@ -59,7 +63,7 @@ const __dirname = path.dirname(__filename);
 initDatabase();
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 app.use((req, _res, next) => {
   const authHeader = req.headers.authorization;
@@ -407,13 +411,15 @@ app.post('/api/auth/logout', (req, res) => {
   }
 });
 
-app.get('/api/books', (_req, res) => {
+app.get('/api/books', (req, res) => {
   try {
-    const books = getAllBooks();
+    const includeInactive =
+      req.authUser?.rol === 'admin' && req.query.includeInactive === '1';
+    const books = getAllBooks(includeInactive);
     res.json({ books });
   } catch (err) {
     console.error('Error fetching books:', err);
-    res.status(500).json({ error: 'No se pudo consultar el catálogo de libros.' });
+    res.status(500).json({ error: 'No se pudo consultar el catálogo de artículos.' });
   }
 });
 
@@ -440,6 +446,11 @@ app.get('/api/stock/movements', requireAdmin, (_req, res) => {
 app.post('/api/books', requireAdmin, (req, res) => {
   try {
     const body = req.body ?? {};
+    const parsedMin =
+      body.stock_minimo !== undefined && body.stock_minimo !== null && String(body.stock_minimo).trim() !== ''
+        ? Number(body.stock_minimo)
+        : LOW_STOCK_THRESHOLD;
+
     const input = {
       isbn: String(body.isbn ?? '').trim(),
       titulo: String(body.titulo ?? '').trim(),
@@ -447,6 +458,7 @@ app.post('/api/books', requireAdmin, (req, res) => {
       anio_publicacion: Number(body.anio_publicacion),
       precio: Number(body.precio),
       stock: Number(body.stock),
+      stock_minimo: parsedMin,
       autor_id: Number(body.autor_id),
       categoria_id: Number(body.categoria_id),
       sinopsis: String(body.sinopsis ?? '').trim(),
@@ -458,23 +470,27 @@ app.post('/api/books', requireAdmin, (req, res) => {
       return;
     }
 
+    const rawPortadaUrl = typeof body.portada_url === 'string' ? body.portada_url.trim() : '';
+    if (rawPortadaUrl && !isSafeImageUrl(rawPortadaUrl)) {
+      res.status(400).json({
+        error: 'La imagen debe ser un archivo JPG/PNG/WebP válido, una URL HTTPS o una imagen del catálogo.',
+      });
+      return;
+    }
+
     const etiquetasIa = String(body.etiquetas_ia ?? '').trim();
     const audienciaObjetivo = String(body.audiencia_objetivo ?? '').trim();
     const colorCubierta = String(body.color_cubierta ?? '#1B4332').trim() || '#1B4332';
-    const rawPortadaUrl = typeof body.portada_url === 'string' ? body.portada_url.trim() : '';
-    const portadaUrl =
-      rawPortadaUrl.startsWith('/src/assets/images/') || rawPortadaUrl.startsWith('https://')
-        ? rawPortadaUrl
-        : getDefaultImageForCategory(input.categoria_id);
+    const portadaUrl = rawPortadaUrl || getDefaultImageForCategory(input.categoria_id);
 
     db.exec('BEGIN');
     let createdId = 0;
     try {
       const stmt = db.prepare(`
         INSERT INTO libros (
-          isbn, titulo, sinopsis, editorial, anio_publicacion, precio, stock,
+          isbn, titulo, sinopsis, editorial, anio_publicacion, precio, stock, stock_minimo, activo,
           portada_url, color_cubierta, etiquetas_ia, audiencia_objetivo, autor_id, categoria_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
       `);
 
       const info = stmt.run(
@@ -485,6 +501,7 @@ app.post('/api/books', requireAdmin, (req, res) => {
         input.anio_publicacion,
         input.precio,
         input.stock,
+        input.stock_minimo,
         portadaUrl,
         colorCubierta,
         etiquetasIa,
@@ -506,7 +523,7 @@ app.post('/api/books', requireAdmin, (req, res) => {
       throw txErr;
     }
 
-    const created = getAllBooks().find((b) => b.id === createdId);
+    const created = getAllBooks(true).find((b) => b.id === createdId);
     res.status(201).json({ book: created });
   } catch (err) {
     const message = err instanceof Error ? err.message : '';
@@ -516,6 +533,206 @@ app.post('/api/books', requireAdmin, (req, res) => {
     }
     console.error('Error creating book:', err);
     res.status(500).json({ error: 'No se pudo guardar el nuevo artículo en la base de datos.' });
+  }
+});
+
+app.patch('/api/books/:id', requireAdmin, (req, res) => {
+  try {
+    const bookId = Number(req.params.id);
+    if (!Number.isInteger(bookId) || bookId <= 0) {
+      res.status(400).json({ error: 'ID de artículo inválido.' });
+      return;
+    }
+
+    const existing = db
+      .prepare('SELECT id, portada_url, stock_minimo FROM libros WHERE id = ?')
+      .get(bookId) as { id: number; portada_url: string | null; stock_minimo: number } | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Artículo no encontrado.' });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const parsedMin =
+      body.stock_minimo !== undefined && body.stock_minimo !== null && String(body.stock_minimo).trim() !== ''
+        ? Number(body.stock_minimo)
+        : existing.stock_minimo ?? LOW_STOCK_THRESHOLD;
+
+    const input = {
+      isbn: String(body.isbn ?? '').trim(),
+      titulo: String(body.titulo ?? '').trim(),
+      editorial: String(body.editorial ?? '').trim(),
+      anio_publicacion: Number(body.anio_publicacion),
+      precio: Number(body.precio),
+      stock_minimo: parsedMin,
+      autor_id: Number(body.autor_id),
+      categoria_id: Number(body.categoria_id),
+      sinopsis: String(body.sinopsis ?? '').trim(),
+    };
+
+    const errors = validateBookEditInput(input);
+    if (errors.length > 0) {
+      res.status(400).json({ error: errors[0], errors });
+      return;
+    }
+
+    const hasPortadaField = Object.prototype.hasOwnProperty.call(body, 'portada_url');
+    const rawPortadaUrl = typeof body.portada_url === 'string' ? body.portada_url.trim() : '';
+    if (hasPortadaField && rawPortadaUrl && !isSafeImageUrl(rawPortadaUrl)) {
+      res.status(400).json({
+        error: 'La imagen debe ser un archivo JPG/PNG/WebP válido, una URL HTTPS o una imagen del catálogo.',
+      });
+      return;
+    }
+
+    const nextPortadaUrl = hasPortadaField
+      ? rawPortadaUrl || getDefaultImageForCategory(input.categoria_id)
+      : existing.portada_url || getDefaultImageForCategory(input.categoria_id);
+
+    const etiquetasIa = String(body.etiquetas_ia ?? '').trim();
+    const audienciaObjetivo = String(body.audiencia_objetivo ?? '').trim();
+
+    db.prepare(`
+      UPDATE libros
+      SET isbn = ?,
+          titulo = ?,
+          editorial = ?,
+          anio_publicacion = ?,
+          precio = ?,
+          stock_minimo = ?,
+          autor_id = ?,
+          categoria_id = ?,
+          sinopsis = ?,
+          etiquetas_ia = ?,
+          audiencia_objetivo = ?,
+          portada_url = ?
+      WHERE id = ?
+    `).run(
+      input.isbn,
+      input.titulo,
+      input.editorial,
+      input.anio_publicacion,
+      input.precio,
+      input.stock_minimo,
+      input.autor_id,
+      input.categoria_id,
+      input.sinopsis,
+      etiquetasIa,
+      audienciaObjetivo,
+      nextPortadaUrl,
+      bookId
+    );
+
+    const updated = getAllBooks(true).find((b) => b.id === bookId);
+    res.json({ book: updated });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('UNIQUE constraint failed: libros.isbn')) {
+      res.status(409).json({ error: 'Ya existe otro artículo registrado con ese código o ISBN.' });
+      return;
+    }
+    console.error('Error updating book:', err);
+    res.status(500).json({ error: 'No se pudo actualizar el artículo.' });
+  }
+});
+
+app.patch('/api/books/:id/active', requireAdmin, (req, res) => {
+  try {
+    const bookId = Number(req.params.id);
+    if (!Number.isInteger(bookId) || bookId <= 0) {
+      res.status(400).json({ error: 'ID de artículo inválido.' });
+      return;
+    }
+    const rawActivo = req.body?.activo;
+    if (rawActivo !== 0 && rawActivo !== 1 && rawActivo !== true && rawActivo !== false) {
+      res.status(400).json({ error: 'El estado activo debe ser 0 o 1.' });
+      return;
+    }
+    const nextActivo = rawActivo === true || rawActivo === 1 ? 1 : 0;
+
+    const existing = db.prepare('SELECT id FROM libros WHERE id = ?').get(bookId);
+    if (!existing) {
+      res.status(404).json({ error: 'Artículo no encontrado.' });
+      return;
+    }
+
+    db.prepare('UPDATE libros SET activo = ? WHERE id = ?').run(nextActivo, bookId);
+    const updated = getAllBooks(true).find((b) => b.id === bookId);
+    res.json({ book: updated });
+  } catch (err) {
+    console.error('Error toggling active state:', err);
+    res.status(500).json({ error: 'No se pudo actualizar la visibilidad del artículo.' });
+  }
+});
+
+app.post('/api/authors', requireAdmin, (req, res) => {
+  try {
+    const nombre = String(req.body?.nombre ?? '').trim();
+    const nacionalidad = String(req.body?.nacionalidad ?? 'Argentina').trim() || 'Argentina';
+    const biografia = String(req.body?.biografia ?? '').trim();
+
+    if (nombre.length < 2 || nombre.length > 80) {
+      res.status(400).json({ error: 'El nombre de la marca o autor debe tener entre 2 y 80 caracteres.' });
+      return;
+    }
+
+    const existing = db
+      .prepare('SELECT id, nombre, nacionalidad, biografia FROM autores WHERE LOWER(nombre) = LOWER(?) LIMIT 1')
+      .get(nombre);
+    if (existing) {
+      res.status(409).json({ error: `La marca o autor "${nombre}" ya existe.` });
+      return;
+    }
+
+    const info = db
+      .prepare('INSERT INTO autores (nombre, nacionalidad, biografia) VALUES (?, ?, ?)')
+      .run(nombre, nacionalidad, biografia);
+
+    const created = db
+      .prepare('SELECT id, nombre, nacionalidad, biografia FROM autores WHERE id = ?')
+      .get(Number(info.lastInsertRowid));
+    res.status(201).json({ author: created });
+  } catch (err) {
+    console.error('Error creating author/brand:', err);
+    res.status(500).json({ error: 'No se pudo crear la marca o autor.' });
+  }
+});
+
+app.post('/api/categories', requireAdmin, (req, res) => {
+  try {
+    const nombre = String(req.body?.nombre ?? '').trim();
+    const descripcion = String(req.body?.descripcion ?? '').trim();
+
+    if (nombre.length < 2 || nombre.length > 60) {
+      res.status(400).json({ error: 'El nombre de la categoría debe tener entre 2 y 60 caracteres.' });
+      return;
+    }
+
+    const slug = slugifyCategoryName(nombre);
+    if (!slug) {
+      res.status(400).json({ error: 'Ingresá un nombre de categoría válido.' });
+      return;
+    }
+
+    const existing = db
+      .prepare('SELECT id FROM categorias WHERE slug = ? OR LOWER(nombre) = LOWER(?) LIMIT 1')
+      .get(slug, nombre);
+    if (existing) {
+      res.status(409).json({ error: `La categoría "${nombre}" ya existe.` });
+      return;
+    }
+
+    const info = db
+      .prepare('INSERT INTO categorias (nombre, slug, descripcion) VALUES (?, ?, ?)')
+      .run(nombre, slug, descripcion);
+
+    const created = db
+      .prepare('SELECT id, nombre, slug, descripcion FROM categorias WHERE id = ?')
+      .get(Number(info.lastInsertRowid));
+    res.status(201).json({ category: created });
+  } catch (err) {
+    console.error('Error creating category:', err);
+    res.status(500).json({ error: 'No se pudo crear la categoría.' });
   }
 });
 
@@ -589,7 +806,7 @@ app.patch('/api/books/:id/stock', requireAdmin, (req, res) => {
       throw txErr;
     }
 
-    const updated = getAllBooks().find((b) => b.id === bookId);
+    const updated = getAllBooks(true).find((b) => b.id === bookId);
     res.json({ book: updated });
   } catch (err) {
     console.error('Error updating stock:', err);
@@ -688,11 +905,11 @@ app.post('/api/sales', requireAuth, (req, res) => {
         throw new Error('INVALID_ITEM');
       }
 
-      const bookRow = db.prepare('SELECT id, titulo, precio, stock FROM libros WHERE id = ?').get(libroId) as
-        | { id: number; titulo: string; precio: number; stock: number }
+      const bookRow = db.prepare('SELECT id, titulo, precio, stock, activo FROM libros WHERE id = ?').get(libroId) as
+        | { id: number; titulo: string; precio: number; stock: number; activo: number }
         | undefined;
 
-      if (!bookRow) {
+      if (!bookRow || bookRow.activo === 0) {
         throw new Error(`BOOK_NOT_FOUND:${libroId}`);
       }
       if (bookRow.stock < cantidad) {
@@ -1231,7 +1448,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Librería Folio Sur escuchando en http://0.0.0.0:${port}`);
+    console.log(`Nota al Pie escuchando en http://0.0.0.0:${port}`);
   });
 }
 

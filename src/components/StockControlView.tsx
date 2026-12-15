@@ -1,5 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Download, FileSpreadsheet, FileText, Loader2, Minus, Plus, QrCode, Search, SlidersHorizontal, X } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  ImagePlus,
+  Loader2,
+  Minus,
+  Pencil,
+  Plus,
+  QrCode,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import type { Autor, Categoria, Libro, MovimientoStock } from '../types/bookstore';
 import {
   buildInventoryCsv,
@@ -9,7 +27,13 @@ import {
   computeInventoryMetrics,
   filterBooks,
   formatCurrency,
+  isSafeImageUrl,
+  LOW_STOCK_THRESHOLD,
+  sortInventoryBooks,
+  validateBookEditInput,
   validateNewBookInput,
+  type InventorySortField,
+  type SortDirection,
   type StockStatus,
 } from '../utils/bookstoreLogic';
 import {
@@ -18,6 +42,7 @@ import {
   triggerTextDownload,
 } from '../utils/pdfExport';
 import { QrLabelModal } from './QrLabelModal';
+import { QrScannerModal } from './QrScannerModal';
 import { TablePagination, useTablePagination } from './TablePagination';
 
 interface StockControlViewProps {
@@ -29,6 +54,49 @@ interface StockControlViewProps {
   initialQuery?: string;
   onSimulateQrScan?: (libro: Libro) => void;
   onRefresh: () => void;
+}
+
+const PRESET_CATALOG_IMAGES: Array<{ label: string; url: string }> = [
+  { label: 'Cuaderno A4', url: '/src/assets/images/util_cuaderno_tapa_dura_1796331375974.jpg' },
+  { label: 'Geometría', url: '/src/assets/images/util_set_geometria_tecnico_1796331376820.jpg' },
+  { label: 'Marcadores', url: '/src/assets/images/util_marcadores_pastel_1796331376949.jpg' },
+  { label: 'Lápices Arte', url: '/src/assets/images/util_lapices_acuarelables_1796331375822.jpg' },
+  { label: 'Mochila', url: '/src/assets/images/util_mochila_escolar_1796331376816.jpg' },
+  { label: 'Bloques', url: '/src/assets/images/toy_bloques_madera_1796928641682.jpg' },
+  { label: 'Puzzle', url: '/src/assets/images/toy_rompecabezas_ilustrado_1796928640730.jpg' },
+  { label: 'Libro', url: '/src/assets/images/cover_arquitectura_memoria_1796330729022.jpg' },
+];
+
+async function resizeImageFileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 640;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('No se pudo procesar la imagen.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('El archivo seleccionado no es una imagen válida.'));
+    };
+    img.src = objectUrl;
+  });
 }
 
 export function StockControlView({
@@ -44,8 +112,12 @@ export function StockControlView({
   const [query, setQuery] = useState(initialQuery);
   const [categorySlug, setCategorySlug] = useState('todos');
   const [stockFilter, setStockFilter] = useState<'todos' | StockStatus>('todos');
+  const [showArchived, setShowArchived] = useState(false);
+  const [sortField, setSortField] = useState<InventorySortField>('default');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [busyBookId, setBusyBookId] = useState<number | null>(null);
   const [qrModalBook, setQrModalBook] = useState<Libro | null>(null);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [exportingQrSheet, setExportingQrSheet] = useState(false);
 
   useEffect(() => {
@@ -61,17 +133,23 @@ export function StockControlView({
   const [adjustError, setAdjustError] = useState<string | null>(null);
   const [adjustSaving, setAdjustSaving] = useState(false);
 
-  // New book form state
+  // Create / Edit article form state
   const formRef = useRef<HTMLFormElement | null>(null);
+  const imageUploadRef = useRef<HTMLInputElement | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [editingBook, setEditingBook] = useState<Libro | null>(null);
   const [titulo, setTitulo] = useState('');
   const [isbn, setIsbn] = useState('');
   const [editorial, setEditorial] = useState('');
   const [anio, setAnio] = useState('2026');
   const [precio, setPrecio] = useState('32000');
   const [stock, setStock] = useState('10');
+  const [stockMinimo, setStockMinimo] = useState(String(LOW_STOCK_THRESHOLD));
   const [autorId, setAutorId] = useState<string>(authors[0]?.id ? String(authors[0].id) : '1');
-  const [categoriaId, setCategoriaId] = useState<string>(categories[0]?.id ? String(categories[0].id) : '1');
+  const [categoriaId, setCategoriaId] = useState<string>(
+    categories[0]?.id ? String(categories[0].id) : '1'
+  );
+  const [portadaUrl, setPortadaUrl] = useState('');
   const [sinopsis, setSinopsis] = useState('');
   const [etiquetasIa, setEtiquetasIa] = useState('');
   const [audienciaObjetivo, setAudienciaObjetivo] = useState('');
@@ -79,11 +157,37 @@ export function StockControlView({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Inline quick-create Brand & Category
+  const [showNewBrand, setShowNewBrand] = useState(false);
+  const [newBrandName, setNewBrandName] = useState('');
+  const [creatingBrand, setCreatingBrand] = useState(false);
+  const [showNewCategory, setShowNewCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [creatingCategory, setCreatingCategory] = useState(false);
+
+  useEffect(() => {
+    if (!authors.some((a) => String(a.id) === autorId) && authors[0]) {
+      setAutorId(String(authors[0].id));
+    }
+  }, [authors, autorId]);
+
+  useEffect(() => {
+    if (!categories.some((c) => String(c.id) === categoriaId) && categories[0]) {
+      setCategoriaId(String(categories[0].id));
+    }
+  }, [categories, categoriaId]);
+
   const metrics = useMemo(() => computeInventoryMetrics(books), [books]);
-  const filteredBooks = useMemo(
-    () => filterBooks(books, { query, categorySlug, inStockOnly: false, stockStatus: stockFilter }),
-    [books, query, categorySlug, stockFilter]
-  );
+  const filteredBooks = useMemo(() => {
+    const filtered = filterBooks(books, {
+      query,
+      categorySlug,
+      inStockOnly: false,
+      stockStatus: stockFilter,
+      includeInactive: showArchived,
+    });
+    return sortInventoryBooks(filtered, sortField, sortDirection);
+  }, [books, query, categorySlug, stockFilter, showArchived, sortField, sortDirection]);
 
   const inventoryPagination = useTablePagination(filteredBooks, 10);
   const movementsPagination = useTablePagination(movements, 10);
@@ -91,7 +195,85 @@ export function StockControlView({
   useEffect(() => {
     inventoryPagination.setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, categorySlug, stockFilter]);
+  }, [query, categorySlug, stockFilter, showArchived, sortField, sortDirection]);
+
+  function resetArticleForm() {
+    setEditingBook(null);
+    setTitulo('');
+    setIsbn('');
+    setEditorial('');
+    setAnio('2026');
+    setPrecio('32000');
+    setStock('10');
+    setStockMinimo(String(LOW_STOCK_THRESHOLD));
+    setAutorId(authors[0]?.id ? String(authors[0].id) : '1');
+    setCategoriaId(categories[0]?.id ? String(categories[0].id) : '1');
+    setPortadaUrl('');
+    setSinopsis('');
+    setEtiquetasIa('');
+    setAudienciaObjetivo('');
+    setFormError(null);
+    setShowNewBrand(false);
+    setNewBrandName('');
+    setShowNewCategory(false);
+    setNewCategoryName('');
+  }
+
+  function openCreateForm() {
+    resetArticleForm();
+    setShowForm(true);
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.getElementById('book-title')?.focus();
+    }, 40);
+  }
+
+  function openEditForm(book: Libro) {
+    setEditingBook(book);
+    setTitulo(book.titulo);
+    setIsbn(book.isbn);
+    setEditorial(book.editorial);
+    setAnio(String(book.anio_publicacion));
+    setPrecio(String(book.precio));
+    setStock(String(book.stock));
+    setStockMinimo(String(book.stock_minimo ?? LOW_STOCK_THRESHOLD));
+    setAutorId(String(book.autor_id));
+    setCategoriaId(String(book.categoria_id));
+    setPortadaUrl(book.portada_url ?? '');
+    setSinopsis(book.sinopsis);
+    setEtiquetasIa(book.etiquetas_ia ?? '');
+    setAudienciaObjetivo(book.audiencia_objetivo ?? '');
+    setFormError(null);
+    setShowNewBrand(false);
+    setShowNewCategory(false);
+    setShowForm(true);
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.getElementById('book-title')?.focus();
+    }, 40);
+  }
+
+  function handleSortColumn(field: Exclude<InventorySortField, 'default'>) {
+    if (sortField !== field) {
+      setSortField(field);
+      setSortDirection('asc');
+    } else if (sortDirection === 'asc') {
+      setSortDirection('desc');
+    } else {
+      setSortField('default');
+    }
+  }
+
+  function renderSortIcon(field: Exclude<InventorySortField, 'default'>) {
+    if (sortField !== field) {
+      return <ArrowUpDown className="h-3.5 w-3.5 opacity-45" aria-hidden="true" />;
+    }
+    return sortDirection === 'asc' ? (
+      <ArrowUp className="h-3.5 w-3.5 text-[#1B4332]" aria-hidden="true" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 text-[#1B4332]" aria-hidden="true" />
+    );
+  }
 
   async function handleQuickDelta(bookId: number, delta: number, motivo: string) {
     setBusyBookId(bookId);
@@ -109,6 +291,114 @@ export function StockControlView({
       }
     } finally {
       setBusyBookId(null);
+    }
+  }
+
+  async function handleToggleArchive(book: Libro) {
+    const nextActive = book.activo === 0 ? 1 : 0;
+    setBusyBookId(book.id);
+    try {
+      const res = await fetch(`/api/books/${book.id}/active`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ activo: nextActive }),
+      });
+      if (res.ok) {
+        if (editingBook?.id === book.id) {
+          setEditingBook({ ...editingBook, activo: nextActive });
+        }
+        onRefresh();
+      }
+    } finally {
+      setBusyBookId(null);
+    }
+  }
+
+  async function handleCreateQuickBrand() {
+    const clean = newBrandName.trim();
+    if (clean.length < 2) {
+      setFormError('Ingresá al menos 2 caracteres para la nueva marca o autor.');
+      return;
+    }
+    setFormError(null);
+    setCreatingBrand(true);
+    try {
+      const res = await fetch('/api/authors', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ nombre: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFormError(data.error || 'No se pudo crear la marca o autor.');
+        return;
+      }
+      if (data.author?.id) {
+        setAutorId(String(data.author.id));
+      }
+      setNewBrandName('');
+      setShowNewBrand(false);
+      onRefresh();
+    } catch {
+      setFormError('Error de conexión al crear la marca.');
+    } finally {
+      setCreatingBrand(false);
+    }
+  }
+
+  async function handleCreateQuickCategory() {
+    const clean = newCategoryName.trim();
+    if (clean.length < 2) {
+      setFormError('Ingresá al menos 2 caracteres para la nueva categoría.');
+      return;
+    }
+    setFormError(null);
+    setCreatingCategory(true);
+    try {
+      const res = await fetch('/api/categories', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ nombre: clean }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFormError(data.error || 'No se pudo crear la categoría.');
+        return;
+      }
+      if (data.category?.id) {
+        setCategoriaId(String(data.category.id));
+      }
+      setNewCategoryName('');
+      setShowNewCategory(false);
+      onRefresh();
+    } catch {
+      setFormError('Error de conexión al crear la categoría.');
+    } finally {
+      setCreatingCategory(false);
+    }
+  }
+
+  async function handleImageUpload(file: File | undefined) {
+    if (!file) return;
+    setFormError(null);
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file);
+      if (!isSafeImageUrl(dataUrl)) {
+        setFormError('La imagen excede el tamaño permitido.');
+        return;
+      }
+      setPortadaUrl(dataUrl);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'No se pudo cargar la imagen.');
     }
   }
 
@@ -198,23 +488,80 @@ export function StockControlView({
     }
   }
 
-  async function handleCreateBook(e: FormEvent) {
+  async function handleSubmitArticle(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
 
-    const payload = {
+    const parsedMin = stockMinimo.trim() === '' ? LOW_STOCK_THRESHOLD : Number(stockMinimo);
+    const cleanImageUrl = portadaUrl.trim();
+    if (cleanImageUrl && !isSafeImageUrl(cleanImageUrl)) {
+      setFormError('Ingresá una URL HTTPS válida, elegí una imagen del catálogo o subí un JPG/PNG.');
+      return;
+    }
+
+    if (editingBook) {
+      const editPayload = {
+        isbn: isbn.trim(),
+        titulo: titulo.trim(),
+        editorial: editorial.trim(),
+        anio_publicacion: Number(anio),
+        precio: Number(precio),
+        stock_minimo: parsedMin,
+        autor_id: Number(autorId),
+        categoria_id: Number(categoriaId),
+        sinopsis: sinopsis.trim(),
+      };
+      const errors = validateBookEditInput(editPayload);
+      if (errors.length > 0) {
+        setFormError(errors[0]);
+        return;
+      }
+
+      setSaving(true);
+      try {
+        const res = await fetch(`/api/books/${editingBook.id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({
+            ...editPayload,
+            etiquetas_ia: etiquetasIa.trim(),
+            audiencia_objetivo: audienciaObjetivo.trim(),
+            portada_url: cleanImageUrl,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setFormError(data.error || 'No se pudieron guardar los cambios.');
+          return;
+        }
+        resetArticleForm();
+        setShowForm(false);
+        onRefresh();
+      } catch {
+        setFormError('Error de red al actualizar el artículo.');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    const createPayload = {
       isbn: isbn.trim(),
       titulo: titulo.trim(),
       editorial: editorial.trim(),
       anio_publicacion: Number(anio),
       precio: Number(precio),
       stock: Number(stock),
+      stock_minimo: parsedMin,
       autor_id: Number(autorId),
       categoria_id: Number(categoriaId),
       sinopsis: sinopsis.trim(),
     };
 
-    const validationErrors = validateNewBookInput(payload);
+    const validationErrors = validateNewBookInput(createPayload);
     if (validationErrors.length > 0) {
       setFormError(validationErrors[0]);
       return;
@@ -229,9 +576,10 @@ export function StockControlView({
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
-          ...payload,
+          ...createPayload,
           etiquetas_ia: etiquetasIa.trim(),
           audiencia_objetivo: audienciaObjetivo.trim(),
+          portada_url: cleanImageUrl,
         }),
       });
       const data = await res.json();
@@ -240,12 +588,7 @@ export function StockControlView({
         return;
       }
 
-      setTitulo('');
-      setIsbn('');
-      setEditorial('');
-      setSinopsis('');
-      setEtiquetasIa('');
-      setAudienciaObjetivo('');
+      resetArticleForm();
       setShowForm(false);
       onRefresh();
     } catch {
@@ -258,13 +601,13 @@ export function StockControlView({
   function handleExportCsv() {
     const csv = buildInventoryCsv(filteredBooks);
     const dateSlug = new Date().toISOString().slice(0, 10);
-    triggerTextDownload(`folio-sur-inventario-${dateSlug}.csv`, csv, 'text/csv;charset=utf-8;');
+    triggerTextDownload(`nota-al-pie-inventario-${dateSlug}.csv`, csv, 'text/csv;charset=utf-8;');
   }
 
   function handleExportJson() {
     const json = buildInventoryJson(filteredBooks, movements);
     const dateSlug = new Date().toISOString().slice(0, 10);
-    triggerTextDownload(`folio-sur-inventario-${dateSlug}.json`, json, 'application/json;charset=utf-8;');
+    triggerTextDownload(`nota-al-pie-inventario-${dateSlug}.json`, json, 'application/json;charset=utf-8;');
   }
 
   function handleExportPdf() {
@@ -289,24 +632,24 @@ export function StockControlView({
   function handleExportMovementsCsv() {
     const csv = buildStockMovementsCsv(movements);
     const dateSlug = new Date().toISOString().slice(0, 10);
-    triggerTextDownload(`folio-sur-movimientos-stock-${dateSlug}.csv`, csv, 'text/csv;charset=utf-8;');
+    triggerTextDownload(
+      `nota-al-pie-movimientos-stock-${dateSlug}.csv`,
+      csv,
+      'text/csv;charset=utf-8;'
+    );
   }
 
   function handleToggleFloatingForm() {
-    setShowForm((prev) => {
-      const next = !prev;
-      if (next) {
-        setTimeout(() => {
-          formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          document.getElementById('book-title')?.focus();
-        }, 40);
-      }
-      return next;
-    });
+    if (showForm) {
+      resetArticleForm();
+      setShowForm(false);
+    } else {
+      openCreateForm();
+    }
   }
 
   return (
-    <div className="space-y-2 pb-24">
+    <div className="space-y-10 pb-24">
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E7E5E0] pb-6">
         <div>
           <h1 className="font-display text-3xl font-semibold text-[#141413]">
@@ -315,6 +658,14 @@ export function StockControlView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setQrScannerOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B4332] px-3 py-2 text-xs font-medium text-white hover:bg-[#143326] whitespace-nowrap shrink-0"
+          >
+            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+            Escanear QR
+          </button>
           <button
             type="button"
             onClick={handleExportCsv}
@@ -368,11 +719,11 @@ export function StockControlView({
           <p className="mt-0.5 text-xs text-[#78716C]">Valuación a precio de venta</p>
         </div>
         <div>
-          <p className="text-xs font-medium text-[#57534E]">Stock bajo (1 a 5 u.)</p>
+          <p className="text-xs font-medium text-[#57534E]">Stock bajo</p>
           <p className="mt-1.5 font-mono text-2xl font-medium tabular-nums text-[#B45309]">
             {metrics.lowStockCount}
           </p>
-          <p className="mt-0.5 text-xs text-[#78716C]">Requieren reposición pronta</p>
+          <p className="mt-0.5 text-xs text-[#78716C]">Por debajo del mínimo definido</p>
         </div>
         <div>
           <p className="text-xs font-medium text-[#57534E]">Sin stock (0 u.)</p>
@@ -383,26 +734,55 @@ export function StockControlView({
         </div>
       </section>
 
-      {/* Add Book Form */}
+      {/* Create / Edit Article Form */}
       {showForm && (
         <form
           ref={formRef}
-          onSubmit={handleCreateBook}
+          onSubmit={handleSubmitArticle}
           className="space-y-4 rounded-xl border border-[#E7E5E0] bg-white p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E7E5E0] pb-3">
-            <h2 className="font-display text-lg font-semibold text-[#141413]">
-              Nuevo artículo
-            </h2>
-            <button
-              type="button"
-              onClick={handleEnrichWithAi}
-              disabled={enriching}
-              className="inline-flex items-center gap-2 rounded-lg border border-[#1B4332] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1B4332] transition-colors hover:bg-[#F2F6F3] disabled:opacity-60"
-            >
-              {enriching && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-              Autocompletar ficha con IA
-            </button>
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[#141413]">
+                {editingBook ? `Editar artículo #${editingBook.id}` : 'Nuevo artículo'}
+              </h2>
+              {editingBook?.activo === 0 && (
+                <p className="mt-0.5 text-xs font-medium text-[#B45309]">
+                  Este artículo está archivado y oculto en la tienda.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {editingBook && (
+                <button
+                  type="button"
+                  disabled={busyBookId === editingBook.id}
+                  onClick={() => handleToggleArchive(editingBook)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D6D3CD] bg-white px-3 py-1.5 text-xs font-medium text-[#141413] hover:bg-[#EFECE5] disabled:opacity-60"
+                >
+                  {editingBook.activo === 0 ? (
+                    <>
+                      <ArchiveRestore className="h-3.5 w-3.5" aria-hidden="true" />
+                      Reactivar en tienda
+                    </>
+                  ) : (
+                    <>
+                      <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                      Archivar artículo
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleEnrichWithAi}
+                disabled={enriching}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#1B4332] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1B4332] transition-colors hover:bg-[#F2F6F3] disabled:opacity-60"
+              >
+                {enriching && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                Autocompletar ficha con IA
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -438,9 +818,18 @@ export function StockControlView({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
             <div>
-              <label htmlFor="book-author" className="block text-xs font-medium text-[#57534E]">
-                Marca / Autor
-              </label>
+              <div className="flex items-center justify-between">
+                <label htmlFor="book-author" className="block text-xs font-medium text-[#57534E]">
+                  Marca / Autor
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowNewBrand((v) => !v)}
+                  className="text-[11px] font-medium text-[#1B4332] hover:underline"
+                >
+                  {showNewBrand ? 'Cerrar' : '+ Nueva'}
+                </button>
+              </div>
               <select
                 id="book-author"
                 value={autorId}
@@ -453,11 +842,41 @@ export function StockControlView({
                   </option>
                 ))}
               </select>
+              {showNewBrand && (
+                <div className="mt-2 flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newBrandName}
+                    onChange={(e) => setNewBrandName(e.target.value)}
+                    placeholder="Nueva marca / autor"
+                    aria-label="Nombre de nueva marca o autor"
+                    className="min-w-0 flex-1 rounded-lg border border-[#D6D3CD] bg-[#FAF9F6] px-2.5 py-1.5 text-xs text-[#141413] focus:border-[#1B4332] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={creatingBrand}
+                    onClick={handleCreateQuickBrand}
+                    className="rounded-lg bg-[#1B4332] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#143326] disabled:opacity-60"
+                  >
+                    {creatingBrand ? '...' : 'Crear'}
+                  </button>
+                </div>
+              )}
             </div>
+
             <div>
-              <label htmlFor="book-cat" className="block text-xs font-medium text-[#57534E]">
-                Categoría
-              </label>
+              <div className="flex items-center justify-between">
+                <label htmlFor="book-cat" className="block text-xs font-medium text-[#57534E]">
+                  Categoría
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowNewCategory((v) => !v)}
+                  className="text-[11px] font-medium text-[#1B4332] hover:underline"
+                >
+                  {showNewCategory ? 'Cerrar' : '+ Nueva'}
+                </button>
+              </div>
               <select
                 id="book-cat"
                 value={categoriaId}
@@ -470,7 +889,28 @@ export function StockControlView({
                   </option>
                 ))}
               </select>
+              {showNewCategory && (
+                <div className="mt-2 flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="Nueva categoría"
+                    aria-label="Nombre de nueva categoría"
+                    className="min-w-0 flex-1 rounded-lg border border-[#D6D3CD] bg-[#FAF9F6] px-2.5 py-1.5 text-xs text-[#141413] focus:border-[#1B4332] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={creatingCategory}
+                    onClick={handleCreateQuickCategory}
+                    className="rounded-lg bg-[#1B4332] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#143326] disabled:opacity-60"
+                  >
+                    {creatingCategory ? '...' : 'Crear'}
+                  </button>
+                </div>
+              )}
             </div>
+
             <div>
               <label htmlFor="book-editorial" className="block text-xs font-medium text-[#57534E]">
                 Fabricante / Editorial
@@ -485,10 +925,11 @@ export function StockControlView({
                 className="mt-1 w-full rounded-lg border border-[#D6D3CD] bg-[#FAF9F6] px-3 py-2 text-sm text-[#141413] focus:border-[#1B4332] focus:outline-none"
               />
             </div>
-            <div className="grid grid-cols-3 gap-2">
+
+            <div className={`grid gap-2 ${editingBook ? 'grid-cols-3' : 'grid-cols-4'}`}>
               <div>
                 <label htmlFor="book-year" className="block text-xs font-medium text-[#57534E]">
-                  Año / Ed.
+                  Año
                 </label>
                 <input
                   id="book-year"
@@ -514,19 +955,120 @@ export function StockControlView({
                   className="mt-1 w-full rounded-lg border border-[#D6D3CD] bg-[#FAF9F6] px-2 py-2 font-mono text-sm text-[#141413] focus:border-[#1B4332] focus:outline-none"
                 />
               </div>
+              {!editingBook && (
+                <div>
+                  <label htmlFor="book-stock" className="block text-xs font-medium text-[#57534E]">
+                    Stock
+                  </label>
+                  <input
+                    id="book-stock"
+                    type="number"
+                    min={0}
+                    required
+                    value={stock}
+                    onChange={(e) => setStock(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#D6D3CD] bg-[#FAF9F6] px-2 py-2 font-mono text-sm text-[#141413] focus:border-[#1B4332] focus:outline-none"
+                  />
+                </div>
+              )}
               <div>
-                <label htmlFor="book-stock" className="block text-xs font-medium text-[#57534E]">
-                  Stock
+                <label htmlFor="book-stock-min" className="block text-xs font-medium text-[#57534E]">
+                  Mín.
                 </label>
                 <input
-                  id="book-stock"
+                  id="book-stock-min"
                   type="number"
+                  min={0}
+                  max={9999}
                   required
-                  value={stock}
-                  onChange={(e) => setStock(e.target.value)}
+                  value={stockMinimo}
+                  onChange={(e) => setStockMinimo(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-[#D6D3CD] bg-[#FAF9F6] px-2 py-2 font-mono text-sm text-[#141413] focus:border-[#1B4332] focus:outline-none"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Image Picker & Upload */}
+          <div className="space-y-2 rounded-lg border border-[#E7E5E0] bg-[#FAF9F6] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="book-image-url" className="text-xs font-medium text-[#57534E]">
+                Imagen del artículo (opcional — galería, URL HTTPS o archivo)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={imageUploadRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleImageUpload(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => imageUploadRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D6D3CD] bg-white px-2.5 py-1 text-xs font-medium text-[#141413] hover:bg-[#EFECE5]"
+                >
+                  <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Subir foto
+                </button>
+                {portadaUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setPortadaUrl('')}
+                    className="text-xs text-[#991B1B] hover:underline"
+                  >
+                    Quitar imagen
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <input
+                id="book-image-url"
+                type="text"
+                value={portadaUrl.startsWith('data:') ? '[Imagen cargada desde dispositivo]' : portadaUrl}
+                onChange={(e) => setPortadaUrl(e.target.value)}
+                readOnly={portadaUrl.startsWith('data:')}
+                placeholder="https://... o elegí una miniatura abajo"
+                className="flex-1 rounded-lg border border-[#D6D3CD] bg-white px-3 py-1.5 font-mono text-xs text-[#141413] focus:border-[#1B4332] focus:outline-none"
+              />
+              {portadaUrl && isSafeImageUrl(portadaUrl) && (
+                <img
+                  src={portadaUrl}
+                  alt="Vista previa de imagen del artículo"
+                  referrerPolicy="no-referrer"
+                  className="h-12 w-12 rounded-md border border-[#D6D3CD] object-cover shrink-0"
+                />
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {PRESET_CATALOG_IMAGES.map((preset) => {
+                const active = portadaUrl === preset.url;
+                return (
+                  <button
+                    key={preset.url}
+                    type="button"
+                    onClick={() => setPortadaUrl(preset.url)}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'border-[#1B4332] bg-[#F2F6F3] text-[#1B4332]'
+                        : 'border-[#D6D3CD] bg-white text-[#57534E] hover:text-[#141413]'
+                    }`}
+                  >
+                    <img
+                      src={preset.url}
+                      alt=""
+                      className="h-4 w-4 rounded-xs object-cover"
+                    />
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -583,7 +1125,10 @@ export function StockControlView({
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"
-              onClick={() => setShowForm(false)}
+              onClick={() => {
+                resetArticleForm();
+                setShowForm(false);
+              }}
               className="rounded-lg border border-[#D6D3CD] bg-white px-4 py-2 text-sm font-medium text-[#141413] hover:bg-[#EFECE5]"
             >
               Cancelar
@@ -593,13 +1138,17 @@ export function StockControlView({
               disabled={saving}
               className="rounded-lg bg-[#1B4332] px-5 py-2 text-sm font-medium text-white hover:bg-[#143326] disabled:opacity-60"
             >
-              {saving ? 'Guardando...' : 'Guardar en catálogo'}
+              {saving
+                ? 'Guardando...'
+                : editingBook
+                  ? 'Guardar cambios'
+                  : 'Guardar en catálogo'}
             </button>
           </div>
         </form>
       )}
 
-      {/* Search + Status Filters */}
+      {/* Search + Status Filters + Show Archived */}
       <section aria-label="Filtros de inventario" className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
         <div className="flex flex-1 flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -636,6 +1185,16 @@ export function StockControlView({
               </option>
             ))}
           </select>
+
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#D6D3CD] bg-white px-3 py-2 text-xs font-medium text-[#141413] hover:bg-[#EFECE5]">
+            <input
+              type="checkbox"
+              checked={showArchived}
+              onChange={(e) => setShowArchived(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-[#D6D3CD] accent-[#1B4332]"
+            />
+            <span>Mostrar archivados</span>
+          </label>
         </div>
 
         <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#EFECE5] p-1" role="group" aria-label="Filtrar por estado de stock">
@@ -662,19 +1221,8 @@ export function StockControlView({
           ))}
         </div>
       </section>
-<TablePagination
-            totalItems={inventoryPagination.totalItems}
-            startItem={inventoryPagination.startItem}
-            endItem={inventoryPagination.endItem}
-            currentPage={inventoryPagination.currentPage}
-            totalPages={inventoryPagination.totalPages}
-            pageSize={inventoryPagination.pageSize}
-            onPageChange={inventoryPagination.setPage}
-            onPageSizeChange={inventoryPagination.setPageSize}
-            itemLabel="artículos"
-          />
+
       {/* Main Inventory Table */}
-      
       <section className="space-y-3">
         <div className="overflow-hidden rounded-xl border border-[#E7E5E0] bg-white">
           <div className="overflow-x-auto">
@@ -682,11 +1230,56 @@ export function StockControlView({
             <thead>
               <tr className="border-b border-[#E7E5E0] text-xs text-[#57534E]">
                 <th className="px-4 py-3 font-medium">Código / ISBN</th>
-                <th className="px-4 py-3 font-medium">Artículo y marca / autor</th>
-                <th className="px-4 py-3 font-medium">Categoría</th>
-                <th className="px-4 py-3 font-medium">Estado</th>
-                <th className="px-4 py-3 text-right font-medium">Precio</th>
-                <th className="px-4 py-3 text-right font-medium">Existencias y reposición</th>
+                <th className="px-4 py-3 font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('titulo')}
+                    className="inline-flex items-center gap-1 hover:text-[#141413]"
+                  >
+                    <span>Artículo y marca / autor</span>
+                    {renderSortIcon('titulo')}
+                  </button>
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('categoria')}
+                    className="inline-flex items-center gap-1 hover:text-[#141413]"
+                  >
+                    <span>Categoría</span>
+                    {renderSortIcon('categoria')}
+                  </button>
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('estado')}
+                    className="inline-flex items-center gap-1 hover:text-[#141413]"
+                  >
+                    <span>Estado</span>
+                    {renderSortIcon('estado')}
+                  </button>
+                </th>
+                <th className="px-4 py-3 text-right font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('precio')}
+                    className="inline-flex items-center justify-end gap-1 hover:text-[#141413]"
+                  >
+                    <span>Precio</span>
+                    {renderSortIcon('precio')}
+                  </button>
+                </th>
+                <th className="px-4 py-3 text-right font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('stock')}
+                    className="inline-flex items-center justify-end gap-1 hover:text-[#141413]"
+                  >
+                    <span>Existencias y acciones</span>
+                    {renderSortIcon('stock')}
+                  </button>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E7E5E0]">
@@ -698,32 +1291,59 @@ export function StockControlView({
                 </tr>
               ) : (
                 inventoryPagination.items.map((book) => {
-                  const status = classifyStockStatus(book.stock);
-                  const statusText =
-                    status === 'agotado'
+                  const minStock = book.stock_minimo ?? LOW_STOCK_THRESHOLD;
+                  const status = classifyStockStatus(book.stock, minStock);
+                  const isArchived = book.activo === 0;
+                  const statusText = isArchived
+                    ? 'Archivado'
+                    : status === 'agotado'
                       ? 'Agotado'
                       : status === 'bajo'
                         ? 'Stock bajo'
                         : 'Normal';
-                  const statusColor =
-                    status === 'agotado'
+                  const statusColor = isArchived
+                    ? 'text-[#78716C]'
+                    : status === 'agotado'
                       ? 'text-[#991B1B]'
                       : status === 'bajo'
                         ? 'text-[#B45309]'
                         : 'text-[#1B4332]';
 
                   return (
-                    <tr key={book.id} className="hover:bg-[#FAF9F6]">
-                      <td className="px-4 py-3 font-mono text-xs tabular-nums text-[#57534E]">
+                    <tr
+                      key={book.id}
+                      className={`hover:bg-[#FAF9F6] ${isArchived ? 'opacity-70' : ''}`}
+                    >
+                      <td className="px-4 py-3 font-mono text-xs tabular-nums text-[#57534E] whitespace-nowrap">
                         {book.isbn}
                       </td>
                       <td className="px-4 py-3">
-                        <p className="font-medium text-[#141413]">{book.titulo}</p>
-                        <p className="text-xs text-[#57534E]">{book.autor_nombre}</p>
+                        <div className="flex items-center gap-3">
+                          {book.portada_url ? (
+                            <img
+                              src={book.portada_url}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              className="h-9 w-9 rounded-md border border-[#E7E5E0] object-cover shrink-0"
+                            />
+                          ) : (
+                            <div
+                              className="h-9 w-9 rounded-md border border-[#E7E5E0] shrink-0"
+                              style={{ backgroundColor: book.color_cubierta || '#1B4332' }}
+                            />
+                          )}
+                          <div>
+                            <p className="font-medium text-[#141413]">{book.titulo}</p>
+                            <p className="text-xs text-[#57534E]">{book.autor_nombre}</p>
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-[#57534E]">{book.categoria_nombre}</td>
-                      <td className={`px-4 py-3 text-xs font-medium ${statusColor}`}>
-                        {statusText}
+                      <td className={`px-4 py-3 text-xs font-medium whitespace-nowrap ${statusColor}`}>
+                        <span>{statusText}</span>
+                        <span className="block font-mono text-[11px] font-normal text-[#78716C]">
+                          Mín. {minStock} u.
+                        </span>
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-[#141413]">
                         {formatCurrency(book.precio)}
@@ -764,10 +1384,19 @@ export function StockControlView({
                             type="button"
                             onClick={() => openAdjustModal(book)}
                             aria-label={`Ajustar stock exacto de ${book.titulo}`}
-                            className="inline-flex items-center gap-1 rounded border border-[#D6D3CD] bg-white px-2.5 py-1 text-xs font-medium text-[#141413] hover:bg-[#EFECE5]"
+                            className="inline-flex items-center gap-1 rounded border border-[#D6D3CD] bg-white px-2 py-1 text-xs font-medium text-[#141413] hover:bg-[#EFECE5]"
                           >
                             <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
                             Ajustar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditForm(book)}
+                            aria-label={`Editar ficha de ${book.titulo}`}
+                            className="inline-flex items-center gap-1 rounded border border-[#D6D3CD] bg-white px-2 py-1 text-xs font-medium text-[#141413] hover:bg-[#EFECE5]"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            Editar
                           </button>
                           <button
                             type="button"
@@ -960,6 +1589,129 @@ export function StockControlView({
           </form>
         </div>
       )}
+
+      {/* QR Stock Scanner Modal */}
+      <QrScannerModal
+        open={qrScannerOpen}
+        title="Escanear artículo para reposición rápida"
+        subtitle="Leé la etiqueta QR del estante o ingresá el código SKU / ISBN para ajustar existencias al instante."
+        placeholder="Ej. 7791234001014 o URL con ?articulo="
+        onClose={() => setQrScannerOpen(false)}
+        renderResult={(target, _rawText, clearResult) => {
+          if (target.kind !== 'article') {
+            return (
+              <div className="space-y-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]">
+                <p>Ese código corresponde a una orden de retiro (#{target.orderId}), no a un artículo del depósito.</p>
+                <button
+                  type="button"
+                  onClick={clearResult}
+                  className="rounded-lg border border-[#D6D3CD] bg-white px-3 py-1.5 text-xs font-medium text-[#141413]"
+                >
+                  Escanear otro artículo
+                </button>
+              </div>
+            );
+          }
+
+          const matched = books.find(
+            (b) => b.isbn.trim().toLowerCase() === target.code.trim().toLowerCase()
+          );
+          if (!matched) {
+            return (
+              <div className="space-y-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]">
+                <p>No encontramos ningún artículo con código &ldquo;{target.code}&rdquo;.</p>
+                <button
+                  type="button"
+                  onClick={clearResult}
+                  className="rounded-lg border border-[#D6D3CD] bg-white px-3 py-1.5 text-xs font-medium text-[#141413]"
+                >
+                  Intentar nuevamente
+                </button>
+              </div>
+            );
+          }
+
+          return (
+            <div className="space-y-4 rounded-xl border border-[#E7E5E0] bg-white p-4">
+              <div className="flex items-start justify-between gap-3 border-b border-[#E7E5E0] pb-3">
+                <div>
+                  <p className="font-mono text-xs text-[#57534E]">{matched.isbn}</p>
+                  <p className="mt-0.5 font-display text-lg font-semibold text-[#141413]">
+                    {matched.titulo}
+                  </p>
+                  <p className="text-xs text-[#57534E]">
+                    {matched.autor_nombre} · {matched.categoria_nombre}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] text-[#57534E]">Stock actual</p>
+                  <p className="font-mono text-2xl font-semibold tabular-nums text-[#1B4332]">
+                    {matched.stock}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={matched.stock <= 0 || busyBookId === matched.id}
+                  onClick={() => handleQuickDelta(matched.id, -1, 'Baja rápida vía escáner QR')}
+                  className="rounded-lg border border-[#D6D3CD] bg-[#FAF9F6] px-3 py-1.5 font-mono text-xs font-medium text-[#141413] hover:bg-[#EFECE5] disabled:opacity-40"
+                >
+                  -1
+                </button>
+                <button
+                  type="button"
+                  disabled={busyBookId === matched.id}
+                  onClick={() => handleQuickDelta(matched.id, 1, 'Ingreso rápido vía escáner QR (+1)')}
+                  className="rounded-lg border border-[#D6D3CD] bg-[#FAF9F6] px-3 py-1.5 font-mono text-xs font-medium text-[#141413] hover:bg-[#EFECE5] disabled:opacity-40"
+                >
+                  +1
+                </button>
+                <button
+                  type="button"
+                  disabled={busyBookId === matched.id}
+                  onClick={() => handleQuickDelta(matched.id, 5, 'Reposición rápida vía escáner QR (+5)')}
+                  className="rounded-lg bg-[#1B4332] px-3.5 py-1.5 font-mono text-xs font-medium text-white hover:bg-[#143326] disabled:opacity-40"
+                >
+                  +5 reposición
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQrScannerOpen(false);
+                    openAdjustModal(matched);
+                  }}
+                  className="rounded-lg border border-[#D6D3CD] bg-white px-3 py-1.5 text-xs font-medium text-[#141413] hover:bg-[#EFECE5]"
+                >
+                  Ajuste exacto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQrScannerOpen(false);
+                    openEditForm(matched);
+                  }}
+                  className="rounded-lg border border-[#D6D3CD] bg-white px-3 py-1.5 text-xs font-medium text-[#141413] hover:bg-[#EFECE5]"
+                >
+                  Editar ficha
+                </button>
+              </div>
+
+              <div className="flex justify-end border-t border-[#E7E5E0] pt-3">
+                <button
+                  type="button"
+                  onClick={clearResult}
+                  className="text-xs font-medium text-[#1B4332] hover:underline"
+                >
+                  Escanear otro artículo
+                </button>
+              </div>
+            </div>
+          );
+        }}
+      />
+
       <QrLabelModal
         libro={qrModalBook}
         onClose={() => setQrModalBook(null)}

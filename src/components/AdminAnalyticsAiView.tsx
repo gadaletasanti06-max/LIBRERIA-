@@ -83,7 +83,7 @@ export function AdminAnalyticsAiView({
   function handleExportCsv() {
     const dateSlug = new Date().toISOString().slice(0, 10);
     triggerTextDownload(
-      `folio-sur-consultas-ia-${dateSlug}.csv`,
+      `nota-al-pie-consultas-ia-${dateSlug}.csv`,
       buildAiHistoryCsv(filteredHistory),
       'text/csv;charset=utf-8;'
     );
@@ -92,7 +92,7 @@ export function AdminAnalyticsAiView({
   function handleExportJson() {
     const dateSlug = new Date().toISOString().slice(0, 10);
     triggerTextDownload(
-      `folio-sur-consultas-ia-${dateSlug}.json`,
+      `nota-al-pie-consultas-ia-${dateSlug}.json`,
       buildAiHistoryJson(filteredHistory),
       'application/json;charset=utf-8;'
     );

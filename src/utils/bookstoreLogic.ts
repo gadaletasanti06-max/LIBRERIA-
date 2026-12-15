@@ -40,9 +40,13 @@ export type StockStatus = 'agotado' | 'bajo' | 'disponible';
 
 export const LOW_STOCK_THRESHOLD = 5;
 
-export function classifyStockStatus(stock: number): StockStatus {
+export function classifyStockStatus(
+  stock: number,
+  stockMinimo: number = LOW_STOCK_THRESHOLD
+): StockStatus {
   if (stock <= 0) return 'agotado';
-  if (stock <= LOW_STOCK_THRESHOLD) return 'bajo';
+  const threshold = Number.isFinite(stockMinimo) && stockMinimo >= 0 ? stockMinimo : LOW_STOCK_THRESHOLD;
+  if (threshold > 0 && stock <= threshold) return 'bajo';
   return 'disponible';
 }
 
@@ -51,18 +55,26 @@ export interface BookFilterOptions {
   categorySlug: string;
   inStockOnly: boolean;
   stockStatus?: 'todos' | StockStatus;
+  includeInactive?: boolean;
 }
 
 export function filterBooks(books: Libro[], options: BookFilterOptions): Libro[] {
   const q = options.query.trim().toLowerCase();
   const cat = options.categorySlug.trim().toLowerCase();
   const statusFilter = options.stockStatus ?? 'todos';
+  const includeInactive = options.includeInactive ?? true;
 
   return books.filter((book) => {
+    if (!includeInactive && book.activo === 0) {
+      return false;
+    }
     if (options.inStockOnly && book.stock <= 0) {
       return false;
     }
-    if (statusFilter !== 'todos' && classifyStockStatus(book.stock) !== statusFilter) {
+    if (
+      statusFilter !== 'todos' &&
+      classifyStockStatus(book.stock, book.stock_minimo ?? LOW_STOCK_THRESHOLD) !== statusFilter
+    ) {
       return false;
     }
     if (cat && cat !== 'todos' && book.categoria_slug.toLowerCase() !== cat) {
@@ -101,15 +113,16 @@ export function computeInventoryMetrics(books: Libro[]): InventoryMetrics {
   let inventoryValue = 0;
 
   for (const book of books) {
+    if (book.activo === 0) continue;
     totalUnits += book.stock;
     inventoryValue += book.stock * book.precio;
-    const status = classifyStockStatus(book.stock);
+    const status = classifyStockStatus(book.stock, book.stock_minimo ?? LOW_STOCK_THRESHOLD);
     if (status === 'agotado') outOfStockCount += 1;
     else if (status === 'bajo') lowStockCount += 1;
   }
 
   return {
-    totalTitles: books.length,
+    totalTitles: books.filter((b) => b.activo !== 0).length,
     totalUnits,
     lowStockCount,
     outOfStockCount,
@@ -184,12 +197,13 @@ export interface NewBookInput {
   anio_publicacion: number;
   precio: number;
   stock: number;
+  stock_minimo?: number;
   autor_id: number;
   categoria_id: number;
   sinopsis: string;
 }
 
-export function validateNewBookInput(input: NewBookInput): string[] {
+export function validateBookEditInput(input: Omit<NewBookInput, 'stock'>): string[] {
   const errors: string[] = [];
 
   if (!input.titulo || input.titulo.trim().length < 2) {
@@ -208,8 +222,11 @@ export function validateNewBookInput(input: NewBookInput): string[] {
   if (!Number.isFinite(input.precio) || input.precio <= 0) {
     errors.push('El precio debe ser mayor a 0.');
   }
-  if (!Number.isInteger(input.stock) || input.stock < 0) {
-    errors.push('El stock debe ser un número entero mayor o igual a 0.');
+  if (
+    input.stock_minimo !== undefined &&
+    (!Number.isInteger(input.stock_minimo) || input.stock_minimo < 0 || input.stock_minimo > 9999)
+  ) {
+    errors.push('El stock mínimo debe ser un número entero entre 0 y 9999.');
   }
   if (!Number.isInteger(input.autor_id) || input.autor_id <= 0) {
     errors.push('Seleccioná una marca o autor válido.');
@@ -221,6 +238,14 @@ export function validateNewBookInput(input: NewBookInput): string[] {
     errors.push('La descripción debe tener al menos 5 caracteres.');
   }
 
+  return errors;
+}
+
+export function validateNewBookInput(input: NewBookInput): string[] {
+  const errors = validateBookEditInput(input);
+  if (!Number.isInteger(input.stock) || input.stock < 0) {
+    errors.push('El stock debe ser un número entero mayor o igual a 0.');
+  }
   return errors;
 }
 
@@ -492,10 +517,10 @@ export function computeAdminAnalyticsSummary(
     ),
     metodos_pago: Array.from(paymentMap.values()).sort((a, b) => b.monto - a.monto),
     stock_agotado: books
-      .filter((b) => classifyStockStatus(b.stock) === 'agotado')
+      .filter((b) => classifyStockStatus(b.stock, b.stock_minimo ?? LOW_STOCK_THRESHOLD) === 'agotado')
       .map((b) => ({ id: b.id, titulo: b.titulo, autor: b.autor_nombre, precio: b.precio })),
     stock_bajo: books
-      .filter((b) => classifyStockStatus(b.stock) === 'bajo')
+      .filter((b) => classifyStockStatus(b.stock, b.stock_minimo ?? LOW_STOCK_THRESHOLD) === 'bajo')
       .map((b) => ({ id: b.id, titulo: b.titulo, autor: b.autor_nombre, stock: b.stock, precio: b.precio })),
     pedidos_pendientes: orders.filter((o) => o.estado === 'Pendiente').length,
     pedidos_en_camino: orders.filter((o) => o.estado === 'En camino').length,
@@ -560,18 +585,18 @@ export function buildRegistrationNotificationEmail(user: {
 }): EmailNotificationDraft {
   const cleanEmail = sanitizeEmailHeader(user.email.toLowerCase());
   const cleanName = user.nombre_completo.trim() || 'Lector';
-  const subject = `Bienvenido/a a Librería Folio Sur — Registro confirmado`;
+  const subject = `Bienvenido/a a Nota al Pie — Registro confirmado`;
   const body = [
     `Hola ${cleanName},`,
     '',
-    'Tu cuenta de lector en Librería Folio Sur quedó registrada correctamente.',
+    'Tu cuenta de lector en Nota al Pie quedó registrada correctamente.',
     '',
     `Correo registrado: ${cleanEmail}`,
     '',
     'Ya podés explorar el catálogo, realizar compras y seguir el estado de tus pedidos desde la plataforma.',
     '',
     'Gracias por elegirnos,',
-    'Librería Folio Sur',
+    'Nota al Pie',
   ].join('\n');
 
   return {
@@ -587,7 +612,7 @@ export function buildRegistrationNotificationEmail(user: {
 export function buildPurchaseNotificationEmail(sale: Venta): EmailNotificationDraft {
   const cleanEmail = sanitizeEmailHeader(sale.cliente_email.toLowerCase());
   const cleanName = sale.cliente_nombre.trim() || 'Cliente';
-  const subject = `Confirmación de compra #${sale.id} — Librería Folio Sur`;
+  const subject = `Confirmación de compra #${sale.id} — Nota al Pie`;
   const itemLines = sale.items.map(
     (item) =>
       `- ${item.cantidad}x ${item.libro_titulo} (${formatCurrency(item.precio_unitario * item.cantidad)})`
@@ -596,7 +621,7 @@ export function buildPurchaseNotificationEmail(sale: Venta): EmailNotificationDr
   const body = [
     `Hola ${cleanName},`,
     '',
-    `Confirmamos tu compra #${sale.id} en Librería Folio Sur.`,
+    `Confirmamos tu compra #${sale.id} en Nota al Pie.`,
     '',
     'Detalle de artículos:',
     ...itemLines,
@@ -608,7 +633,7 @@ export function buildPurchaseNotificationEmail(sale: Venta): EmailNotificationDr
     'Podés consultar tus compras y pedidos en cualquier momento desde "Mis pedidos".',
     '',
     'Muchas gracias por tu compra,',
-    'Librería Folio Sur',
+    'Nota al Pie',
   ].join('\n');
 
   return {
@@ -630,8 +655,8 @@ export function escapeCsvCell(value: string | number | null | undefined): string
   return safe;
 }
 
-function stockStatusLabel(stock: number): string {
-  const status = classifyStockStatus(stock);
+function stockStatusLabel(stock: number, stockMinimo: number = LOW_STOCK_THRESHOLD): string {
+  const status = classifyStockStatus(stock, stockMinimo);
   if (status === 'agotado') return 'Agotado';
   if (status === 'bajo') return 'Stock bajo';
   return 'Normal';
@@ -659,7 +684,7 @@ export function buildInventoryCsv(books: Libro[]): string {
       b.categoria_nombre,
       b.anio_publicacion,
       b.stock,
-      stockStatusLabel(b.stock),
+      stockStatusLabel(b.stock, b.stock_minimo ?? LOW_STOCK_THRESHOLD),
       b.precio,
       Math.round(b.stock * b.precio * 100) / 100,
     ]
@@ -734,7 +759,7 @@ export function buildInventoryJson(
 ): string {
   return JSON.stringify(
     {
-      libreria: 'Librería Folio Sur',
+      libreria: 'Nota al Pie',
       moneda: 'ARS',
       generado_en: generatedAt,
       resumen: computeInventoryMetrics(books),
@@ -747,7 +772,8 @@ export function buildInventoryJson(
         categoria: b.categoria_nombre,
         anio: b.anio_publicacion,
         stock: b.stock,
-        estado_stock: stockStatusLabel(b.stock),
+        stock_minimo: b.stock_minimo ?? LOW_STOCK_THRESHOLD,
+        estado_stock: stockStatusLabel(b.stock, b.stock_minimo ?? LOW_STOCK_THRESHOLD),
         precio_ars: b.precio,
         valorizacion_ars: Math.round(b.stock * b.precio * 100) / 100,
       })),
@@ -761,7 +787,7 @@ export function buildInventoryJson(
 export function buildSalesJson(sales: Venta[], generatedAt = new Date().toISOString()): string {
   return JSON.stringify(
     {
-      libreria: 'Librería Folio Sur',
+      libreria: 'Nota al Pie',
       moneda: 'ARS',
       generado_en: generatedAt,
       resumen: computeSalesMetrics(sales),
@@ -919,7 +945,7 @@ export function buildAiHistoryJson(
 ): string {
   return JSON.stringify(
     {
-      libreria: 'Librería Folio Sur',
+      libreria: 'Nota al Pie',
       generado_en: generatedAt,
       total_consultas: history.length,
       resumen_por_usuario: summarizeAiHistoryByUser(history).map(
@@ -1037,4 +1063,196 @@ export function getPaginationPages(
   pages.push(totalPages);
 
   return pages;
+}
+
+export function isSafeImageUrl(url: string | null | undefined): boolean {
+  if (!url || !url.trim()) return true;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/src/assets/images/')) return true;
+  if (/^https:\/\/[^\s]+$/i.test(trimmed)) return true;
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) && trimmed.length <= 2_500_000) {
+    return true;
+  }
+  return false;
+}
+
+export function slugifyCategoryName(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export type CatalogSortOption = 'featured' | 'price_asc' | 'price_desc' | 'title_asc';
+
+export function sortCatalogBooks(books: Libro[], sort: CatalogSortOption): Libro[] {
+  if (sort === 'featured') return books;
+  const copy = [...books];
+  if (sort === 'price_asc') {
+    return copy.sort((a, b) => a.precio - b.precio || a.titulo.localeCompare(b.titulo, 'es'));
+  }
+  if (sort === 'price_desc') {
+    return copy.sort((a, b) => b.precio - a.precio || a.titulo.localeCompare(b.titulo, 'es'));
+  }
+  return copy.sort((a, b) => a.titulo.localeCompare(b.titulo, 'es'));
+}
+
+export type InventorySortField = 'default' | 'titulo' | 'categoria' | 'estado' | 'precio' | 'stock';
+export type SortDirection = 'asc' | 'desc';
+
+export function sortInventoryBooks(
+  books: Libro[],
+  field: InventorySortField,
+  direction: SortDirection
+): Libro[] {
+  if (field === 'default') return books;
+  const factor = direction === 'asc' ? 1 : -1;
+  const statusRank = (book: Libro): number => {
+    const s = classifyStockStatus(book.stock, book.stock_minimo ?? LOW_STOCK_THRESHOLD);
+    if (s === 'agotado') return 0;
+    if (s === 'bajo') return 1;
+    return 2;
+  };
+
+  return [...books].sort((a, b) => {
+    switch (field) {
+      case 'titulo':
+        return a.titulo.localeCompare(b.titulo, 'es') * factor;
+      case 'categoria':
+        return a.categoria_nombre.localeCompare(b.categoria_nombre, 'es') * factor;
+      case 'estado':
+        return (statusRank(a) - statusRank(b) || a.stock - b.stock) * factor;
+      case 'precio':
+        return (a.precio - b.precio) * factor;
+      case 'stock':
+        return (a.stock - b.stock) * factor;
+      default:
+        return 0;
+    }
+  });
+}
+
+export type SalesSortField = 'default' | 'id' | 'cliente' | 'estado' | 'total';
+
+export function sortSalesList(
+  sales: Venta[],
+  field: SalesSortField,
+  direction: SortDirection
+): Venta[] {
+  if (field === 'default') return sales;
+  const factor = direction === 'asc' ? 1 : -1;
+  return [...sales].sort((a, b) => {
+    switch (field) {
+      case 'id':
+        return (a.id - b.id) * factor;
+      case 'cliente':
+        return a.cliente_nombre.localeCompare(b.cliente_nombre, 'es') * factor;
+      case 'estado':
+        return a.estado.localeCompare(b.estado, 'es') * factor;
+      case 'total':
+        return (a.total - b.total) * factor;
+      default:
+        return 0;
+    }
+  });
+}
+
+export type QrScanTarget =
+  | { kind: 'article'; code: string }
+  | { kind: 'order'; orderId: number };
+
+export function resolveQrScanTarget(rawText: string): QrScanTarget | null {
+  const clean = rawText.trim();
+  if (!clean) return null;
+
+  const trySearch = (searchStr: string): QrScanTarget | null => {
+    const parsed = parseAppDeepLink(searchStr);
+    if (parsed.ordenId !== null) {
+      return { kind: 'order', orderId: parsed.ordenId };
+    }
+    if (parsed.articulo) {
+      return { kind: 'article', code: parsed.articulo };
+    }
+    return null;
+  };
+
+  if (/^https?:\/\//i.test(clean)) {
+    try {
+      const url = new URL(clean);
+      const deep = trySearch(url.search);
+      if (deep) return deep;
+    } catch {
+      // Fall through to query/raw handling
+    }
+  }
+
+  if (clean.includes('articulo=') || clean.includes('sku=') || clean.includes('orden=')) {
+    const queryPart = clean.includes('?') ? clean.slice(clean.indexOf('?')) : `?${clean}`;
+    const deep = trySearch(queryPart);
+    if (deep) return deep;
+  }
+
+  const orderMatch = /^(?:#|orden[:#\s-]*)(\d+)$/i.exec(clean);
+  if (orderMatch) {
+    const orderId = Number(orderMatch[1]);
+    if (Number.isInteger(orderId) && orderId > 0) {
+      return { kind: 'order', orderId };
+    }
+  }
+
+  if (/^[A-Za-z0-9-]{3,32}$/.test(clean)) {
+    return { kind: 'article', code: clean };
+  }
+
+  return null;
+}
+
+export const AUTH_TOKEN_STORAGE_KEY = 'folio-sur-auth-token';
+export const CART_STORAGE_KEY = 'folio-sur-cart';
+
+export interface StoredCartEntry {
+  libroId: number;
+  cantidad: number;
+  consultaIaId?: number;
+}
+
+export function serializeCartEntries(items: CartItem[]): StoredCartEntry[] {
+  return items
+    .filter((i) => i.cantidad > 0 && Number.isInteger(i.libro?.id))
+    .map((i) => ({
+      libroId: i.libro.id,
+      cantidad: i.cantidad,
+      ...(i.consultaIaId ? { consultaIaId: i.consultaIaId } : {}),
+    }));
+}
+
+export function rehydrateCartEntries(rawEntries: unknown, books: Libro[]): CartItem[] {
+  if (!Array.isArray(rawEntries) || books.length === 0) return [];
+  const bookMap = new Map(books.map((b) => [b.id, b]));
+  const result: CartItem[] = [];
+
+  for (const raw of rawEntries) {
+    if (!raw || typeof raw !== 'object') continue;
+    const entry = raw as Partial<StoredCartEntry>;
+    const libroId = Number(entry.libroId);
+    const cantidad = Number(entry.cantidad);
+    if (!Number.isInteger(libroId) || !Number.isInteger(cantidad) || cantidad <= 0) continue;
+
+    const book = bookMap.get(libroId);
+    if (!book || book.activo === 0 || book.stock <= 0) continue;
+
+    result.push({
+      libro: book,
+      cantidad: Math.min(cantidad, book.stock),
+      consultaIaId:
+        typeof entry.consultaIaId === 'number' && Number.isInteger(entry.consultaIaId)
+          ? entry.consultaIaId
+          : undefined,
+    });
+  }
+
+  return result;
 }

@@ -18,12 +18,16 @@ import type {
   Venta,
 } from './types/bookstore';
 import {
+  AUTH_TOKEN_STORAGE_KEY,
   buildPurchaseNotificationEmail,
   buildRegistrationNotificationEmail,
   calculateCartTotals,
+  CART_STORAGE_KEY,
   getNextTheme,
   parseAppDeepLink,
+  rehydrateCartEntries,
   resolveInitialTheme,
+  serializeCartEntries,
   THEME_STORAGE_KEY,
   type EmailNotificationDraft,
   type ThemeMode,
@@ -54,7 +58,14 @@ const CLIENT_NAV_ITEMS: Array<{ id: ClientView; label: string }> = [
 ];
 
 export default function App() {
-  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
     hasAdmin: false,
@@ -114,6 +125,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const [cartHydrated, setCartHydrated] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [prefilledRequestBook, setPrefilledRequestBook] = useState<Libro | null>(null);
   const [lastCustomerEmail, setLastCustomerEmail] = useState('');
@@ -141,31 +153,62 @@ export default function App() {
         : {};
 
       try {
-        const [statusRes, booksRes, metaRes] = await Promise.all([
-          fetch('/api/auth/status', { headers }),
-          fetch('/api/books'),
+        const statusRes = await fetch('/api/auth/status', { headers });
+        if (!statusRes.ok) {
+          throw new Error('Error al verificar la sesión de la librería.');
+        }
+        const statusJson = (await statusRes.json()) as AuthStatus;
+        setAuthStatus(statusJson);
+
+        const resolvedUser =
+          userOverride !== undefined ? userOverride : (statusJson.user ?? null);
+
+        if (activeToken && !resolvedUser) {
+          if (typeof window !== 'undefined') {
+            try {
+              window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+            } catch {
+              // Ignore storage restrictions
+            }
+          }
+          setAuthToken(null);
+          setAuthUser(null);
+        } else if (resolvedUser && resolvedUser.id !== authUser?.id) {
+          setAuthUser(resolvedUser);
+          setLastCustomerEmail(resolvedUser.email);
+          if (resolvedUser.rol === 'admin') {
+            setMode('admin');
+            setAdminView(deepLinkedOrderId ? 'sales' : 'stock');
+          } else {
+            setMode('client');
+            if (deepLinkedOrderId) setClientView('my-orders');
+          }
+        }
+
+        const isAdminSession = resolvedUser?.rol === 'admin';
+        const booksUrl = isAdminSession ? '/api/books?includeInactive=1' : '/api/books';
+        const [booksRes, metaRes] = await Promise.all([
+          fetch(booksUrl, isAdminSession ? { headers } : undefined),
           fetch('/api/meta', { headers }),
         ]);
 
-        if (!statusRes.ok || !booksRes.ok || !metaRes.ok) {
+        if (!booksRes.ok || !metaRes.ok) {
           throw new Error('Error al cargar los datos de la librería.');
         }
 
-        const [statusJson, booksJson, metaJson] = await Promise.all([
-          statusRes.json(),
+        const [booksJson, metaJson] = await Promise.all([
           booksRes.json(),
           metaRes.json(),
         ]);
 
-        setAuthStatus(statusJson);
         setBooks(booksJson.books ?? []);
         setAuthors(metaJson.autores ?? []);
         setCategories(metaJson.categorias ?? []);
         setClients(metaJson.clientes ?? []);
         setCounts(metaJson.counts ?? null);
 
-        if (activeToken && activeUser) {
-          if (activeUser.rol === 'admin') {
+        if (activeToken && resolvedUser) {
+          if (resolvedUser.rol === 'admin') {
             const [salesRes, movRes, ordersRes, aiRes] = await Promise.all([
               fetch('/api/sales', { headers }),
               fetch('/api/stock/movements', { headers }),
@@ -224,12 +267,41 @@ export default function App() {
         setLoading(false);
       }
     },
-    [authToken, authUser]
+    [authToken, authUser, deepLinkedOrderId]
   );
 
   useEffect(() => {
     refreshData();
   }, [refreshData]);
+
+  // Rehydrate cart once catalog loads, and keep localStorage synced on changes
+  useEffect(() => {
+    if (cartHydrated || books.length === 0) return;
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.localStorage.getItem(CART_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          setCartItems(rehydrateCartEntries(parsed, books));
+        }
+      } catch {
+        // Ignore corrupted stored cart
+      }
+    }
+    setCartHydrated(true);
+  }, [books, cartHydrated]);
+
+  useEffect(() => {
+    if (!cartHydrated || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        CART_STORAGE_KEY,
+        JSON.stringify(serializeCartEntries(cartItems))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [cartItems, cartHydrated]);
 
   useEffect(() => {
     const unsubscribe = initGmailAuth(
@@ -250,6 +322,13 @@ export default function App() {
     user: AuthUser,
     options?: { isNewRegistration?: boolean }
   ) {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
     setAuthToken(token);
     setAuthUser(user);
     setPublicCatalogPreview(false);
@@ -277,6 +356,14 @@ export default function App() {
         });
       } catch {
         // Ignore network errors during logout
+      }
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+        window.localStorage.removeItem(CART_STORAGE_KEY);
+      } catch {
+        // Ignore storage restrictions
       }
     }
     setAuthToken(null);
@@ -374,7 +461,7 @@ export default function App() {
     : publicCatalogPreview;
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#141413] flex flex-col">
+    <div className="min-h-screen overflow-x-clip bg-[#FAF9F6] text-[#141413] flex flex-col">
       {/* Three-Zone Top Bar Contract */}
       <header className="border-b border-[#E7E5E0] bg-[#FAF9F6]">
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-2 px-3 py-3 sm:gap-6 sm:px-6 sm:py-4">
@@ -393,7 +480,7 @@ export default function App() {
             }}
             className="font-display text-base font-semibold tracking-tight text-[#141413] whitespace-nowrap shrink-0 text-left sm:text-xl"
           >
-            Librería Folio Sur
+            Nota al Pie
           </button>
 
           {/* Zone 2: Role-Scoped Navigation Links */}
@@ -475,17 +562,30 @@ export default function App() {
             </button>
 
             {!authUser ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setPublicCatalogPreview(false);
-                  setMobileMenuOpen(false);
-                }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1B4332] px-3 text-xs font-medium text-white transition-colors hover:bg-[#143326] whitespace-nowrap shrink-0 sm:h-auto sm:gap-2 sm:px-4 sm:py-2"
-              >
-                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Iniciar sesión</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {cartTotals.itemCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCartOpen(true)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1B4332] bg-white px-2.5 text-xs font-medium text-[#1B4332] transition-colors hover:bg-[#F2F6F3] whitespace-nowrap shrink-0 sm:h-auto sm:gap-2 sm:px-3.5 sm:py-2"
+                  >
+                    <ShoppingBag className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Bolsa</span>
+                    <span className="font-mono tabular-nums">({cartTotals.itemCount})</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPublicCatalogPreview(false);
+                    setMobileMenuOpen(false);
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#1B4332] px-3 text-xs font-medium text-white transition-colors hover:bg-[#143326] whitespace-nowrap shrink-0 sm:h-auto sm:gap-2 sm:px-4 sm:py-2"
+                >
+                  <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Iniciar sesión</span>
+                </button>
+              </div>
             ) : (
               <>
                 {isAdminAuthenticated && mode === 'admin' ? (
@@ -596,7 +696,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-[1200px] flex-1 px-6 py-10">
+      <main className="mx-auto w-full min-w-0 max-w-[1200px] flex-1 px-4 py-8 sm:px-6 sm:py-10">
         {loading ? (
           <div className="space-y-6" aria-busy="true" aria-label="Cargando librería">
             <div className="h-44 animate-pulse rounded-xl bg-[#EFECE5]" />
@@ -726,7 +826,7 @@ export default function App() {
       <footer className="border-t border-[#E7E5E0] bg-[#FAF9F6]">
         <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-4 px-6 py-6 text-xs text-[#57534E] sm:flex-row sm:items-center">
           <p>
-            Librería Folio Sur
+            Nota al Pie
             {!authUser
               ? ''
               : isAdminAuthenticated && mode === 'admin'

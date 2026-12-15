@@ -588,3 +588,227 @@ test('paginateItems and getPaginationPages slice 10, 20, or all items and clamp 
   assert.deepEqual(getPaginationPages(1, 5), [1, 2, 3, 4, 5]);
   assert.deepEqual(getPaginationPages(5, 10), [1, 'ellipsis', 4, 5, 6, 'ellipsis', 10]);
 });
+
+test('custom stock_minimo, inactive exclusion, safe image URLs, and slugification work cleanly', async () => {
+  const { isSafeImageUrl, slugifyCategoryName, validateBookEditInput } = await import('./bookstoreLogic');
+
+  assert.equal(classifyStockStatus(3, 2), 'disponible');
+  assert.equal(classifyStockStatus(2, 2), 'bajo');
+  assert.equal(classifyStockStatus(10, 0), 'disponible');
+  assert.equal(classifyStockStatus(0, 0), 'agotado');
+
+  const withArchived: Libro[] = [
+    ...sampleBooks,
+    { ...sampleBooks[0], id: 99, isbn: 'ARC-99', stock: 50, activo: 0 },
+  ];
+  const metrics = computeInventoryMetrics(withArchived);
+  assert.equal(metrics.totalTitles, 3);
+  assert.equal(metrics.totalUnits, 14);
+  assert.equal(
+    filterBooks(withArchived, { query: '', categorySlug: 'todos', inStockOnly: false, includeInactive: false }).length,
+    3
+  );
+
+  assert.equal(isSafeImageUrl('/src/assets/images/util_cuaderno_tapa_dura_1796331375974.jpg'), true);
+  assert.equal(isSafeImageUrl('https://cdn.ejemplo.com/foto.jpg'), true);
+  assert.equal(isSafeImageUrl('data:image/jpeg;base64,AAAA1234'), true);
+  assert.equal(isSafeImageUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert.equal(isSafeImageUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeImageUrl('http://inseguro.com/a.jpg'), false);
+
+  assert.equal(slugifyCategoryName('Útiles y Papelería Técnica!'), 'utiles-y-papeleria-tecnica');
+
+  assert.equal(
+    validateBookEditInput({
+      isbn: 'ESC-100',
+      titulo: 'Regla Metálica 30 cm',
+      editorial: 'Maped',
+      anio_publicacion: 2026,
+      precio: 4500,
+      stock_minimo: 8,
+      autor_id: 1,
+      categoria_id: 2,
+      sinopsis: 'Regla metálica biselada de 30 centímetros.',
+    }).length,
+    0
+  );
+  assert.ok(
+    validateBookEditInput({
+      isbn: 'ESC-100',
+      titulo: 'Regla Metálica 30 cm',
+      editorial: 'Maped',
+      anio_publicacion: 2026,
+      precio: 4500,
+      stock_minimo: -1,
+      autor_id: 1,
+      categoria_id: 2,
+      sinopsis: 'Regla metálica biselada de 30 centímetros.',
+    }).length > 0
+  );
+});
+
+test('catalog, inventory, and sales sorters plus QR resolution and cart rehydration work end-to-end', async () => {
+  const {
+    rehydrateCartEntries,
+    resolveQrScanTarget,
+    serializeCartEntries,
+    sortCatalogBooks,
+    sortInventoryBooks,
+    sortSalesList,
+  } = await import('./bookstoreLogic');
+
+  const priceAsc = sortCatalogBooks(sampleBooks, 'price_asc');
+  assert.deepEqual(
+    priceAsc.map((b) => b.id),
+    [3, 1, 2]
+  );
+  const priceDesc = sortCatalogBooks(sampleBooks, 'price_desc');
+  assert.deepEqual(
+    priceDesc.map((b) => b.id),
+    [2, 1, 3]
+  );
+
+  const invByStatus = sortInventoryBooks(sampleBooks, 'estado', 'asc');
+  assert.deepEqual(
+    invByStatus.map((b) => b.id),
+    [2, 3, 1]
+  );
+
+  const salesAsc = sortSalesList(sampleSales, 'total', 'asc');
+  assert.deepEqual(
+    salesAsc.map((s) => s.id),
+    [2, 1]
+  );
+
+  assert.deepEqual(resolveQrScanTarget('https://foliosur.app/?articulo=ESC-045'), {
+    kind: 'article',
+    code: 'ESC-045',
+  });
+  assert.deepEqual(resolveQrScanTarget('https://foliosur.app/?orden=14'), {
+    kind: 'order',
+    orderId: 14,
+  });
+  assert.deepEqual(resolveQrScanTarget('#27'), {
+    kind: 'order',
+    orderId: 27,
+  });
+  assert.deepEqual(resolveQrScanTarget('7791234001014'), {
+    kind: 'article',
+    code: '7791234001014',
+  });
+  assert.equal(resolveQrScanTarget(''), null);
+
+  const serialized = serializeCartEntries([
+    { libro: sampleBooks[0], cantidad: 2, consultaIaId: 5 },
+    { libro: sampleBooks[2], cantidad: 1 },
+  ]);
+  const updatedCatalog: Libro[] = [
+    { ...sampleBooks[0], precio: 40, stock: 1 }, // stock clamped from 2 -> 1
+    { ...sampleBooks[1], stock: 0 },
+    { ...sampleBooks[2], activo: 0 }, // archived should be excluded
+  ];
+  const rehydrated = rehydrateCartEntries(serialized, updatedCatalog);
+  assert.equal(rehydrated.length, 1);
+  assert.equal(rehydrated[0].libro.id, 1);
+  assert.equal(rehydrated[0].libro.precio, 40);
+  assert.equal(rehydrated[0].cantidad, 1);
+  assert.equal(rehydrated[0].consultaIaId, 5);
+});
+
+test('3D bookstore map layout resolves category zones, article bay pins, and summaries', async () => {
+  const {
+    getArticleMapLocation,
+    getCameraPreset,
+    resolveZoneForCategorySlug,
+    summarizeZonesWithCatalog,
+  } = await import('./bookstoreMapLayout');
+
+  assert.equal(resolveZoneForCategorySlug('libros').id, 'libros');
+  assert.equal(resolveZoneForCategorySlug('utiles-escolares').id, 'utiles-escolares');
+  assert.equal(resolveZoneForCategorySlug('juguetes').id, 'juguetes');
+  assert.equal(resolveZoneForCategorySlug('arte-dibujo').id, 'arte-dibujo');
+  assert.equal(resolveZoneForCategorySlug('mochilas').id, 'mochilas');
+  assert.equal(resolveZoneForCategorySlug('musica-audio').id, 'musica-audio');
+  assert.equal(resolveZoneForCategorySlug('papeleria-custom').id, 'utiles-escolares');
+
+  const librosSample: Libro[] = [
+    { ...sampleBooks[0], categoria_slug: 'libros' },
+    { ...sampleBooks[1], categoria_slug: 'libros' },
+    { ...sampleBooks[2], categoria_slug: 'utiles-escolares' },
+  ];
+
+  const loc = getArticleMapLocation(librosSample[0], librosSample.slice(0, 2));
+  assert.equal(loc.zone.aisleCode, 'Pasillo A');
+  assert.match(loc.bayLabel, /^Pasillo A · Módulo \d+$/);
+  assert.equal(loc.pinPosition.length, 3);
+
+  const overview = getCameraPreset('overview');
+  assert.equal(overview.id, 'overview');
+
+  const summary = summarizeZonesWithCatalog(librosSample, [librosSample[0]]);
+  const librosSummary = summary.find((s) => s.zone.id === 'libros');
+  assert.ok(librosSummary);
+  assert.equal(librosSummary.totalCount, 2);
+  assert.equal(librosSummary.inStockCount, 1);
+  assert.equal(librosSummary.matchingCount, 1);
+});
+
+test('Music sector 3D map layout classifies speakers, vinyls, turntables, and headphones accurately', async () => {
+  const {
+    classifyMusicProductStation,
+    getMusicArticleLocation,
+    isMusicAudioBook,
+    summarizeMusicStations,
+  } = await import('./musicSectorMapLayout');
+
+  const speaker: Libro = {
+    ...sampleBooks[0],
+    id: 101,
+    titulo: 'Parlante Studio Walnut Bluetooth',
+    categoria_slug: 'musica-audio',
+    etiquetas_ia: 'parlantes, audio, bluetooth',
+  };
+  const vinyl: Libro = {
+    ...sampleBooks[1],
+    id: 102,
+    titulo: 'Vinilo LP 180g: Sesiones del Sur',
+    categoria_slug: 'musica-audio',
+    etiquetas_ia: 'vinilo, disco lp, música',
+  };
+  const turntable: Libro = {
+    ...sampleBooks[2],
+    id: 103,
+    titulo: 'Tocadiscos Madera & Preamp USB',
+    categoria_slug: 'musica-audio',
+    etiquetas_ia: 'tocadiscos, bandeja, giradiscos',
+  };
+  const headphones: Libro = {
+    ...sampleBooks[0],
+    id: 104,
+    titulo: 'Auriculares Estudio Monitor Over-Ear',
+    categoria_slug: 'musica-audio',
+    etiquetas_ia: 'auriculares, monitor, audio',
+  };
+
+  assert.equal(isMusicAudioBook(speaker), true);
+  assert.equal(isMusicAudioBook({ ...sampleBooks[0], categoria_slug: 'libros' }), false);
+
+  assert.equal(classifyMusicProductStation(speaker), 'parlantes-audio');
+  assert.equal(classifyMusicProductStation(vinyl), 'vinilos-discos');
+  assert.equal(classifyMusicProductStation(turntable), 'bandejas-escucha');
+  assert.equal(classifyMusicProductStation(headphones), 'auriculares-accesorios');
+
+  const allMusic = [speaker, vinyl, turntable, headphones];
+  const loc = getMusicArticleLocation(speaker, allMusic);
+  assert.equal(loc.station.zoneCode, 'Zona M2');
+  assert.match(loc.bayLabel, /^Zona M2 · Módulo \d+$/);
+  assert.equal(loc.pinPosition.length, 3);
+
+  const summary = summarizeMusicStations(allMusic, [speaker, vinyl]);
+  const parlantesSummary = summary.find((s) => s.station.id === 'parlantes-audio');
+  assert.ok(parlantesSummary);
+  assert.equal(parlantesSummary.books.length, 1);
+  assert.equal(parlantesSummary.matchingCount, 1);
+});
+
+

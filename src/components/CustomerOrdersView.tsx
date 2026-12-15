@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { FileText, Mail, QrCode, Search } from 'lucide-react';
 import type { AuthUser, PedidoCliente, Venta } from '../types/bookstore';
 import { buildOrderPickupQrUrl, formatCurrency } from '../utils/bookstoreLogic';
 import { exportPurchaseReceiptPdf } from '../utils/pdfExport';
 import { QrCodeCanvas } from './QrCodeCanvas';
+import { TablePagination, useTablePagination } from './TablePagination';
 
 interface CustomerOrdersViewProps {
   authToken: string | null;
@@ -23,6 +24,7 @@ export function CustomerOrdersView({
   const [emailInput, setEmailInput] = useState(effectiveInitialEmail);
   const [sales, setSales] = useState<Venta[]>([]);
   const [orders, setOrders] = useState<PedidoCliente[]>([]);
+  const [activityQuery, setActivityQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [searchedEmail, setSearchedEmail] = useState(effectiveInitialEmail);
   const [openQrSaleId, setOpenQrSaleId] = useState<number | null>(null);
@@ -73,6 +75,48 @@ export function CustomerOrdersView({
     }
   }, [authUser, initialEmail, isUserRole, fetchCustomerActivity]);
 
+  const filteredSales = useMemo(() => {
+    const q = activityQuery.trim().toLowerCase();
+    if (!q) return sales;
+    return sales.filter((sale) =>
+      [
+        `#${sale.id}`,
+        sale.estado,
+        sale.metodo_pago,
+        ...sale.items.map((i) => i.libro_titulo),
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [sales, activityQuery]);
+
+  const filteredOrders = useMemo(() => {
+    const q = activityQuery.trim().toLowerCase();
+    if (!q) return orders;
+    return orders.filter((order) =>
+      [
+        `#${order.id}`,
+        order.titulo_solicitado,
+        order.autor_solicitado,
+        order.estado,
+        order.notas,
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [orders, activityQuery]);
+
+  const salesPagination = useTablePagination(filteredSales, 10);
+  const ordersPagination = useTablePagination(filteredOrders, 10);
+
+  useEffect(() => {
+    salesPagination.setPage(1);
+    ordersPagination.setPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activityQuery, searchedEmail]);
+
   function handleLookup(e: FormEvent) {
     e.preventDefault();
     fetchCustomerActivity(emailInput);
@@ -81,14 +125,38 @@ export function CustomerOrdersView({
   return (
     <div className="space-y-10">
       <header className="border-b border-[#E7E5E0] pb-6">
-        <h1 className="font-display text-3xl font-semibold text-[#141413]">
-          Mis Compras y Pedidos
-        </h1>
-        <p className="mt-1.5 max-w-2xl text-sm text-[#57534E]">
-          {isUserRole
-            ? `Historial de tu cuenta (${authUser?.email}).`
-            : 'Ingresá un correo electrónico para consultar el estado de compras y pedidos por encargo.'}
-        </p>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="font-display text-3xl font-semibold text-[#141413]">
+              Mis Compras y Pedidos
+            </h1>
+            <p className="mt-1.5 max-w-2xl text-sm text-[#57534E]">
+              {isUserRole
+                ? `Historial de tu cuenta (${authUser?.email}).`
+                : 'Ingresá un correo electrónico para consultar el estado de compras y pedidos por encargo.'}
+            </p>
+          </div>
+
+          {searchedEmail && (sales.length > 0 || orders.length > 0) && (
+            <div className="relative w-full sm:w-72">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#78716C]"
+                aria-hidden="true"
+              />
+              <label htmlFor="my-orders-filter" className="sr-only">
+                Filtrar compras y pedidos por artículo, #orden o estado
+              </label>
+              <input
+                id="my-orders-filter"
+                type="search"
+                value={activityQuery}
+                onChange={(e) => setActivityQuery(e.target.value)}
+                placeholder="Filtrar por #orden, artículo o estado..."
+                className="w-full rounded-lg border border-[#D6D3CD] bg-white py-2 pl-9 pr-3 text-xs text-[#141413] focus:border-[#1B4332] focus:outline-none"
+              />
+            </div>
+          )}
+        </div>
 
         {!isUserRole && (
           <form onSubmit={handleLookup} className="mt-5 flex flex-wrap gap-3">
@@ -133,13 +201,19 @@ export function CustomerOrdersView({
             <h2 className="font-display text-xl font-semibold text-[#141413]">
               Compras realizadas
             </h2>
-            {sales.length === 0 ? (
+            {filteredSales.length === 0 ? (
               <div className="rounded-xl border border-[#E7E5E0] bg-white p-6 text-sm text-[#57534E]">
-                No hay compras registradas para <span className="font-mono text-xs">{searchedEmail}</span>.
+                {sales.length === 0 ? (
+                  <>
+                    No hay compras registradas para <span className="font-mono text-xs">{searchedEmail}</span>.
+                  </>
+                ) : (
+                  'Ninguna compra coincide con ese filtro.'
+                )}
               </div>
             ) : (
               <div className="space-y-3">
-                {sales.map((sale) => (
+                {salesPagination.items.map((sale) => (
                   <div key={sale.id} className="rounded-xl border border-[#E7E5E0] bg-white p-4">
                     <div className="flex items-baseline justify-between gap-2 border-b border-[#E7E5E0] pb-2">
                       <span className="font-mono text-xs font-medium text-[#141413]">
@@ -223,6 +297,20 @@ export function CustomerOrdersView({
                     )}
                   </div>
                 ))}
+
+                <div className="overflow-hidden rounded-xl border border-[#E7E5E0]">
+                  <TablePagination
+                    totalItems={salesPagination.totalItems}
+                    startItem={salesPagination.startItem}
+                    endItem={salesPagination.endItem}
+                    currentPage={salesPagination.currentPage}
+                    totalPages={salesPagination.totalPages}
+                    pageSize={salesPagination.pageSize}
+                    onPageChange={salesPagination.setPage}
+                    onPageSizeChange={salesPagination.setPageSize}
+                    itemLabel="compras"
+                  />
+                </div>
               </div>
             )}
           </section>
@@ -231,13 +319,19 @@ export function CustomerOrdersView({
             <h2 className="font-display text-xl font-semibold text-[#141413]">
               Pedidos por encargo
             </h2>
-            {orders.length === 0 ? (
+            {filteredOrders.length === 0 ? (
               <div className="rounded-xl border border-[#E7E5E0] bg-white p-6 text-sm text-[#57534E]">
-                No hay pedidos por encargo para <span className="font-mono text-xs">{searchedEmail}</span>.
+                {orders.length === 0 ? (
+                  <>
+                    No hay pedidos por encargo para <span className="font-mono text-xs">{searchedEmail}</span>.
+                  </>
+                ) : (
+                  'Ningún pedido coincide con ese filtro.'
+                )}
               </div>
             ) : (
               <div className="space-y-3">
-                {orders.map((order) => (
+                {ordersPagination.items.map((order) => (
                   <div key={order.id} className="rounded-xl border border-[#E7E5E0] bg-white p-4">
                     <div className="flex items-baseline justify-between gap-2 border-b border-[#E7E5E0] pb-2">
                       <span className="font-mono text-xs font-medium text-[#141413]">
@@ -256,6 +350,20 @@ export function CustomerOrdersView({
                     )}
                   </div>
                 ))}
+
+                <div className="overflow-hidden rounded-xl border border-[#E7E5E0]">
+                  <TablePagination
+                    totalItems={ordersPagination.totalItems}
+                    startItem={ordersPagination.startItem}
+                    endItem={ordersPagination.endItem}
+                    currentPage={ordersPagination.currentPage}
+                    totalPages={ordersPagination.totalPages}
+                    pageSize={ordersPagination.pageSize}
+                    onPageChange={ordersPagination.setPage}
+                    onPageSizeChange={ordersPagination.setPageSize}
+                    itemLabel="pedidos"
+                  />
+                </div>
               </div>
             )}
           </section>
@@ -264,3 +372,4 @@ export function CustomerOrdersView({
     </div>
   );
 }
+

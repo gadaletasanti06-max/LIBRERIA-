@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, Package, Palette } from 'lucide-react';
+import { BookOpen, Disc3, Package, Palette } from 'lucide-react';
 import type { Libro } from '../types/bookstore';
 
 interface BookCoverProps {
@@ -11,6 +11,7 @@ export function BookCover({ libro, className = '' }: BookCoverProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const isBook = libro.categoria_slug === 'libros';
   const isArt = libro.categoria_slug === 'arte-dibujo';
+  const isMusic = libro.categoria_slug === 'musica-audio';
 
   if (libro.portada_url && !imgFailed) {
     return (
@@ -54,6 +55,8 @@ export function BookCover({ libro, className = '' }: BookCoverProps) {
           <BookOpen className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
         ) : isArt ? (
           <Palette className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
+        ) : isMusic ? (
+          <Disc3 className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
         ) : (
           <Package className="h-3.5 w-3.5 text-white/75" aria-hidden="true" />
         )}

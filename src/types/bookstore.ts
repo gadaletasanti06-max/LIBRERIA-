@@ -45,6 +45,8 @@ export interface Libro {
   anio_publicacion: number;
   precio: number;
   stock: number;
+  stock_minimo?: number;
+  activo?: number;
   portada_url: string | null;
   color_cubierta: string;
   etiquetas_ia: string;

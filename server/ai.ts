@@ -73,7 +73,7 @@ export async function generateBookRecommendations(
 
   const fullPrompt = `${contextBlock}Consulta del cliente: "${promptUsuario}"
 
-Catálogo real disponible en Librería Folio Sur (útiles escolares, libros, juguetes didácticos, arte y mochilas):
+Catálogo real disponible en Nota al Pie (útiles escolares, libros, juguetes didácticos, arte, mochilas y música):
 ${JSON.stringify(compactCatalog, null, 2)}
 
 Instrucciones:
@@ -89,7 +89,7 @@ Instrucciones:
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction:
-          'Eres el asesor experto de Librería Folio Sur (útiles escolares, libros, juguetes didácticos y papelería). Respondes exclusivamente en español con JSON válido ajustado al esquema solicitado, manteniendo precisión estricta sobre los IDs del catálogo real.',
+          'Eres el asesor experto de Nota al Pie (útiles escolares, libros, juguetes didácticos, papelería y música). Respondes exclusivamente en español con JSON válido ajustado al esquema solicitado, manteniendo precisión estricta sobre los IDs del catálogo real.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -168,7 +168,7 @@ export async function enrichBookMetadata(input: {
 }): Promise<BookEnrichmentOutput> {
   const ai = getAiClient();
 
-  const prompt = `Analiza los siguientes datos de un artículo de librería (útil escolar, libro, juguete didáctico o papelería) para incorporarlo al catálogo de Librería Folio Sur:
+  const prompt = `Analiza los siguientes datos de un artículo de librería (útil escolar, libro, juguete didáctico, papelería o música) para incorporarlo al catálogo de Nota al Pie:
 - Nombre del artículo: ${input.titulo}
 - Marca / Autor: ${input.autor}
 - Categoría: ${input.categoria}
@@ -256,7 +256,7 @@ Instrucciones:
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         systemInstruction:
-          'Eres el asistente de gestión comercial e inventario de Librería Folio Sur (artículos escolares, libros, juguetes didácticos y papelería). Respondes exclusivamente preguntas de administración sobre ventas, productos más vendidos, stock, recaudación y pedidos de clientes usando los datos reales del negocio.',
+          'Eres el asistente de gestión comercial e inventario de Nota al Pie (artículos escolares, libros, juguetes didácticos, papelería y música). Respondes exclusivamente preguntas de administración sobre ventas, productos más vendidos, stock, recaudación y pedidos de clientes usando los datos reales del negocio.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,

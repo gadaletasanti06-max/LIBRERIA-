@@ -33,7 +33,7 @@ export function exportInventoryPdf(books: Libro[], categoryLabel = 'Todas'): voi
 
   doc.setFontSize(16);
   doc.setTextColor(20, 20, 19);
-  doc.text('Librería Folio Sur — Reporte de Stock e Inventario', 14, 16);
+  doc.text('Nota al Pie — Reporte de Stock e Inventario', 14, 16);
 
   doc.setFontSize(9.5);
   doc.setTextColor(87, 83, 78);
@@ -70,7 +70,7 @@ export function exportInventoryPdf(books: Libro[], categoryLabel = 'Todas'): voi
     },
   });
 
-  doc.save(`folio-sur-inventario-${todayDateSlug()}.pdf`);
+  doc.save(`nota-al-pie-inventario-${todayDateSlug()}.pdf`);
 }
 
 export function exportSalesPdf(sales: Venta[]): void {
@@ -79,7 +79,7 @@ export function exportSalesPdf(sales: Venta[]): void {
 
   doc.setFontSize(16);
   doc.setTextColor(20, 20, 19);
-  doc.text('Librería Folio Sur — Historial de Ventas', 14, 16);
+  doc.text('Nota al Pie — Historial de Ventas', 14, 16);
 
   doc.setFontSize(9.5);
   doc.setTextColor(87, 83, 78);
@@ -110,7 +110,7 @@ export function exportSalesPdf(sales: Venta[]): void {
     },
   });
 
-  doc.save(`folio-sur-ventas-${todayDateSlug()}.pdf`);
+  doc.save(`nota-al-pie-ventas-${todayDateSlug()}.pdf`);
 }
 
 export async function exportPurchaseReceiptPdf(sale: Venta, origin: string): Promise<void> {
@@ -124,7 +124,7 @@ export async function exportPurchaseReceiptPdf(sale: Venta, origin: string): Pro
 
   doc.setFontSize(18);
   doc.setTextColor(20, 20, 19);
-  doc.text('Librería Folio Sur', 14, 18);
+  doc.text('Nota al Pie', 14, 18);
 
   doc.setFontSize(12);
   doc.setTextColor(27, 67, 50);
@@ -166,7 +166,7 @@ export async function exportPurchaseReceiptPdf(sale: Venta, origin: string): Pro
   doc.setTextColor(87, 83, 78);
   doc.text('Presentá este comprobante o el código QR en mostrador para retirar o verificar tu pedido.', 14, finalY + 22);
 
-  doc.save(`folio-sur-comprobante-${sale.id}.pdf`);
+  doc.save(`nota-al-pie-comprobante-${sale.id}.pdf`);
 }
 
 export async function exportSingleArticleQrPdf(libro: Libro, origin: string): Promise<void> {
@@ -185,7 +185,7 @@ export async function exportSingleArticleQrPdf(libro: Libro, origin: string): Pr
 
   doc.setFontSize(9);
   doc.setTextColor(87, 83, 78);
-  doc.text(`LIBRERÍA FOLIO SUR  ·  ${libro.categoria_nombre.toUpperCase()}`, 33, 35);
+  doc.text(`NOTA AL PIE  ·  ${libro.categoria_nombre.toUpperCase()}`, 33, 35);
 
   doc.setFontSize(15);
   doc.setTextColor(20, 20, 19);
@@ -209,7 +209,7 @@ export async function exportSingleArticleQrPdf(libro: Libro, origin: string): Pr
   doc.setFontSize(7.5);
   doc.text(libro.isbn, 155, 88, { align: 'center' });
 
-  doc.save(`folio-sur-etiqueta-qr-${libro.isbn}.pdf`);
+  doc.save(`nota-al-pie-etiqueta-qr-${libro.isbn}.pdf`);
 }
 
 export async function exportQrLabelSheetPdf(books: Libro[], origin: string): Promise<void> {
@@ -225,7 +225,7 @@ export async function exportQrLabelSheetPdf(books: Libro[], origin: string): Pro
 
   doc.setFontSize(13);
   doc.setTextColor(20, 20, 19);
-  doc.text('Librería Folio Sur — Lámina de Etiquetas QR para Góndola y Stock', 14, 15);
+  doc.text('Nota al Pie — Lámina de Etiquetas QR para Góndola y Stock', 14, 15);
 
   for (let i = 0; i < books.length; i += 1) {
     if (i > 0 && i % (cols * rowsPerPage) === 0) {
@@ -274,5 +274,5 @@ export async function exportQrLabelSheetPdf(books: Libro[], origin: string): Pro
     doc.addImage(qrDataUrl, 'PNG', x + 55, y + 14, 29, 29);
   }
 
-  doc.save(`folio-sur-etiquetas-qr-${todayDateSlug()}.pdf`);
+  doc.save(`nota-al-pie-etiquetas-qr-${todayDateSlug()}.pdf`);
 }

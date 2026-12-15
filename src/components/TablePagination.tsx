@@ -61,7 +61,7 @@ export function TablePagination({
   const pages = getPaginationPages(currentPage, totalPages);
 
   return (
-    <div className="canaria flex flex-col gap-3 border-t border-[#E7E5E0] bg-[#FAF9F6] px-4 py-3 text-xs text-[#57534E] sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-3 border-t border-[#E7E5E0] bg-[#FAF9F6] px-4 py-3 text-xs text-[#57534E] sm:flex-row sm:items-center sm:justify-between">
       <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-start">
         <span className="font-mono tabular-nums">
           {totalItems === 0

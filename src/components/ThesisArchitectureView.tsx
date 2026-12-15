@@ -36,7 +36,7 @@ export function ThesisArchitectureView({ onNavigate }: ThesisArchitectureViewPro
     <div className="space-y-12">
       <header className="border-b border-[#E7E5E0] pb-6">
         <p className="text-xs font-medium text-[#57534E]">
-          Documentación técnica y argumentación académica · Librería Folio Sur
+          Documentación técnica y argumentación académica · Nota al Pie
         </p>
         <h1 className="mt-2 font-display text-3xl font-semibold text-[#141413]">
           Arquitectura de Integración IA y Valor para la Tesis

@@ -185,6 +185,14 @@ export function initDatabase(): void {
   }
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_username ON usuarios(username);');
 
+  const bookColumns = db.prepare('PRAGMA table_info(libros)').all() as Array<{ name: string }>;
+  if (!bookColumns.some((col) => col.name === 'stock_minimo')) {
+    db.exec('ALTER TABLE libros ADD COLUMN stock_minimo INTEGER NOT NULL DEFAULT 5;');
+  }
+  if (!bookColumns.some((col) => col.name === 'activo')) {
+    db.exec('ALTER TABLE libros ADD COLUMN activo INTEGER NOT NULL DEFAULT 1;');
+  }
+
   const countRow = db.prepare('SELECT COUNT(*) as total FROM libros').get() as { total: number };
   if (countRow.total === 0) {
     seedInitialData();
@@ -194,6 +202,7 @@ export function initDatabase(): void {
   migratePricesToPesosIfNeeded();
   migrateCatalogToGeneralBookstoreIfNeeded();
   migrateCompleteItemImagesIfNeeded();
+  migrateMusicAudioSectorIfNeeded();
 }
 
 function migratePricesToPesosIfNeeded(): void {
@@ -280,8 +289,206 @@ export function getDefaultImageForCategory(categoriaId: number): string {
       return '/src/assets/images/util_lapices_acuarelables_1796331375822.jpg';
     case 'mochilas':
       return '/src/assets/images/util_mochila_escolar_1796331376816.jpg';
+    case 'musica-audio':
+      return '/src/assets/images/music_parlante_walnut_1797363447922.jpg';
     default:
       return '/src/assets/images/cover_economia_libro_1796928989543.jpg';
+  }
+}
+
+function migrateMusicAudioSectorIfNeeded(): void {
+  const migrated = db
+    .prepare("SELECT 1 FROM configuracion_acceso WHERE clave = 'catalogo_musica_audio_v1'")
+    .get();
+  if (migrated) return;
+
+  db.exec('BEGIN');
+  try {
+    const existingCat = db
+      .prepare('SELECT id FROM categorias WHERE slug = ?')
+      .get('musica-audio') as { id: number } | undefined;
+
+    const musicCatId = existingCat
+      ? existingCat.id
+      : Number(
+          db
+            .prepare('INSERT INTO categorias (nombre, slug, descripcion) VALUES (?, ?, ?)')
+            .run(
+              'Música y audio',
+              'musica-audio',
+              'Parlantes de audio, vinilos LP, discos CD, bandejas giradiscos y auriculares de estudio.'
+            ).lastInsertRowid
+        );
+
+    const ensureBrand = (nombre: string, nacionalidad: string, biografia: string): number => {
+      const existing = db
+        .prepare('SELECT id FROM autores WHERE LOWER(nombre) = LOWER(?) LIMIT 1')
+        .get(nombre) as { id: number } | undefined;
+      if (existing) return existing.id;
+      const info = db
+        .prepare('INSERT INTO autores (nombre, nacionalidad, biografia) VALUES (?, ?, ?)')
+        .run(nombre, nacionalidad, biografia);
+      return Number(info.lastInsertRowid);
+    };
+
+    const edifierId = ensureBrand(
+      'Edifier Studio',
+      'Internacional',
+      'Parlantes acústicos Hi-Fi en madera nogal y audio portátil inalámbrico.'
+    );
+    const selloSurId = ensureBrand(
+      'Sello Sur',
+      'Argentina',
+      'Sello discográfico independiente dedicado a prensados en vinilo de 180 gramos.'
+    );
+    const audioTechnicaId = ensureBrand(
+      'Audio-Technica',
+      'Japón',
+      'Bandejas giradiscos, cápsulas magnéticas y equipamiento analógico de alta fidelidad.'
+    );
+    const sennheiserId = ensureBrand(
+      'Sennheiser',
+      'Alemania',
+      'Auriculares cerrados de monitoreo y sonido profesional para estudio.'
+    );
+    const blueNoteId = ensureBrand(
+      'Blue Note',
+      'Estados Unidos',
+      'Ediciones remasterizadas en disco compacto y jazz de cámara.'
+    );
+
+    const insertItem = db.prepare(`
+      INSERT INTO libros (
+        isbn, titulo, sinopsis, editorial, anio_publicacion, precio, stock,
+        portada_url, color_cubierta, etiquetas_ia, audiencia_objetivo, autor_id, categoria_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const insertMov = db.prepare(`
+      INSERT INTO movimientos_stock (libro_id, tipo, cantidad, stock_anterior, stock_nuevo, motivo)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+
+    const musicItems: Array<
+      [string, string, string, string, number, number, number, string, string, string, string, number, number]
+    > = [
+      [
+        '7791234002011',
+        'Parlante Studio Walnut Bluetooth 5.3',
+        'Parlantes activos de madera nogal con woofer tejido de 4 pulgadas, tweeter de seda, perillas de bronce y entrada auxiliar RCA.',
+        'Edifier Studio',
+        2026,
+        148000,
+        8,
+        '/src/assets/images/music_parlante_walnut_1797363447922.jpg',
+        '#4B3621',
+        'parlantes, audio, bluetooth, hi-fi, monitores estudio, música, madera',
+        'Melómanos, diseñadores, home studio y regalo audiofilo',
+        edifierId,
+        musicCatId,
+      ],
+      [
+        '7791234002028',
+        'Vinilo LP 180g: Sesiones del Sur',
+        'Edición especial prensada en vinilo virgen de 180 gramos a 33 RPM con arte geométrico desplegable y sonido estéreo analógico.',
+        'Sello Sur',
+        2025,
+        46500,
+        14,
+        '/src/assets/images/music_vinilo_edicion_1797363448136.jpg',
+        '#1B4332',
+        'vinilo, disco lp, música, 180g, álbum, coleccionismo',
+        'Coleccionistas de vinilos y amantes de la música instrumental',
+        selloSurId,
+        musicCatId,
+      ],
+      [
+        '7791234002035',
+        'Tocadiscos Madera & Preamp USB',
+        'Bandeja giradiscos con plinto de nogal, plato de aluminio cepillado, brazo en S con contrapeso y preamplificador fono integrado.',
+        'Audio-Technica',
+        2026,
+        235000,
+        3,
+        '/src/assets/images/music_tocadiscos_vintage_1797363450212.jpg',
+        '#5C4033',
+        'tocadiscos, bandeja, vinilos, giradiscos, audio analógico, música',
+        'Iniciados en vinilo, audiófilos y salas de lectura',
+        audioTechnicaId,
+        musicCatId,
+      ],
+      [
+        '7791234002042',
+        'Auriculares Estudio Monitor Over-Ear',
+        'Auriculares cerrados con transductores de neodimio, detalles en bronce cepillado, almohadillas acústicas y cable trenzado con ficha 6.3 mm.',
+        'Sennheiser',
+        2026,
+        92000,
+        11,
+        '/src/assets/images/music_auriculares_estudio_1797363449756.jpg',
+        '#1F2937',
+        'auriculares, audio, estudio, monitor, cable, música, sonido',
+        'Músicos, productores, estudiantes de audio y escucha atenta',
+        sennheiserId,
+        musicCatId,
+      ],
+      [
+        '7791234002059',
+        'Disco CD Doble: Clásicos de Cámara & Jazz',
+        'Edición doble remasterizada en formato digipak de tapa dura con libreto ilustrado y grabaciones acústicas de archivo.',
+        'Blue Note',
+        2025,
+        28900,
+        19,
+        '/src/assets/images/music_disco_cd_edicion_1797363450176.jpg',
+        '#8C4A32',
+        'disco cd, álbum, jazz, música clásica, compacto, audio',
+        'Coleccionistas de discos compactos, jazz y música de cámara',
+        blueNoteId,
+        musicCatId,
+      ],
+      [
+        '7791234002066',
+        'Parlante Portátil Acústico Bosque',
+        'Parlante inalámbrico 360° de aluminio anodizado verde bosque y malla acústica tejida, 18 horas de batería y correa de cuero.',
+        'Edifier Studio',
+        2026,
+        84000,
+        6,
+        '/src/assets/images/music_parlante_portatil_1797363462956.jpg',
+        '#1B4332',
+        'parlante portátil, bluetooth, audio, música, inalámbrico, regalo',
+        'Escucha portátil, escritorio, estudio y exteriores',
+        edifierId,
+        musicCatId,
+      ],
+    ];
+
+    for (const row of musicItems) {
+      const existingItem = db.prepare('SELECT id FROM libros WHERE isbn = ?').get(row[0]) as
+        | { id: number }
+        | undefined;
+      if (!existingItem) {
+        const info = insertItem.run(...row);
+        const itemId = Number(info.lastInsertRowid);
+        const initialStock = row[6];
+        insertMov.run(
+          itemId,
+          'INGRESO',
+          initialStock,
+          0,
+          initialStock,
+          'Ingreso inicial del sector Música y Audio'
+        );
+      }
+    }
+
+    db.prepare(
+      "INSERT OR IGNORE INTO configuracion_acceso (clave, valor_hash) VALUES ('catalogo_musica_audio_v1', '1')"
+    ).run();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
 }
 
@@ -878,18 +1085,21 @@ function seedInitialData(): void {
   }
 }
 
-export function getAllBooks(): Libro[] {
+export function getAllBooks(includeInactive = false): Libro[] {
+  const whereClause = includeInactive ? '' : 'WHERE l.activo = 1';
   const rows = db.prepare(`
     SELECT
       l.id, l.isbn, l.titulo, l.sinopsis, l.editorial, l.anio_publicacion,
-      l.precio, l.stock, l.portada_url, l.color_cubierta, l.etiquetas_ia,
+      l.precio, l.stock, l.stock_minimo, l.activo, l.portada_url, l.color_cubierta, l.etiquetas_ia,
       l.audiencia_objetivo, l.autor_id, l.categoria_id, l.creado_en,
       a.nombre AS autor_nombre, a.nacionalidad AS autor_nacionalidad,
       c.nombre AS categoria_nombre, c.slug AS categoria_slug
     FROM libros l
     INNER JOIN autores a ON l.autor_id = a.id
     INNER JOIN categorias c ON l.categoria_id = c.id
+    ${whereClause}
     ORDER BY
+      l.activo DESC,
       CASE WHEN l.portada_url IS NOT NULL THEN 0 ELSE 1 END ASC,
       CASE c.slug
         WHEN 'utiles-escolares' THEN 0
@@ -1036,7 +1246,7 @@ export function getAiConsultationHistory(clienteId?: number): ConsultaIA[] {
   const recStmt = db.prepare(`
     SELECT
       r.id, r.libro_id, r.puntaje_relevancia, r.justificacion, r.aceptada_en_carrito,
-      l.titulo, l.precio, l.stock, l.portada_url, l.color_cubierta,
+      l.titulo, l.precio, l.stock, l.stock_minimo, l.activo, l.portada_url, l.color_cubierta,
       a.nombre AS autor_nombre, cat.nombre AS categoria_nombre, cat.slug AS categoria_slug,
       l.isbn, l.sinopsis, l.editorial, l.anio_publicacion, l.etiquetas_ia, l.audiencia_objetivo,
       l.autor_id, l.categoria_id, l.creado_en
@@ -1065,6 +1275,8 @@ export function getAiConsultationHistory(clienteId?: number): ConsultaIA[] {
         anio_publicacion: Number(r.anio_publicacion),
         precio: Number(r.precio),
         stock: Number(r.stock),
+        stock_minimo: Number(r.stock_minimo ?? 5),
+        activo: Number(r.activo ?? 1),
         portada_url: r.portada_url ? String(r.portada_url) : null,
         color_cubierta: String(r.color_cubierta),
         etiquetas_ia: String(r.etiquetas_ia),

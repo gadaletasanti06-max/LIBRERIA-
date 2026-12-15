@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, FileText, Search } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  QrCode,
+  Search,
+} from 'lucide-react';
 import type { PedidoCliente, Venta } from '../types/bookstore';
 import {
   buildSalesCsv,
@@ -7,8 +17,12 @@ import {
   computeSalesMetrics,
   filterSales,
   formatCurrency,
+  sortSalesList,
+  type SalesSortField,
+  type SortDirection,
 } from '../utils/bookstoreLogic';
 import { exportSalesPdf, triggerTextDownload } from '../utils/pdfExport';
+import { QrScannerModal } from './QrScannerModal';
 import { TablePagination, useTablePagination } from './TablePagination';
 
 interface SalesHistoryViewProps {
@@ -31,8 +45,11 @@ export function SalesHistoryView({
 }: SalesHistoryViewProps) {
   const [query, setQuery] = useState(initialQuery);
   const [statusFilter, setStatusFilter] = useState<string>('Todos');
+  const [sortField, setSortField] = useState<SalesSortField>('default');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [busySaleId, setBusySaleId] = useState<number | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
+  const [pickupScannerOpen, setPickupScannerOpen] = useState(false);
 
   useEffect(() => {
     if (initialQuery) {
@@ -41,10 +58,10 @@ export function SalesHistoryView({
   }, [initialQuery]);
 
   const metrics = useMemo(() => computeSalesMetrics(sales), [sales]);
-  const filteredSales = useMemo(
-    () => filterSales(sales, { query, status: statusFilter }),
-    [sales, query, statusFilter]
-  );
+  const filteredSales = useMemo(() => {
+    const filtered = filterSales(sales, { query, status: statusFilter });
+    return sortSalesList(filtered, sortField, sortDirection);
+  }, [sales, query, statusFilter, sortField, sortDirection]);
 
   const salesPagination = useTablePagination(filteredSales, 10);
   const ordersPagination = useTablePagination(orders, 10);
@@ -52,12 +69,34 @@ export function SalesHistoryView({
   useEffect(() => {
     salesPagination.setPage(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, statusFilter]);
+  }, [query, statusFilter, sortField, sortDirection]);
+
+  function handleSortColumn(field: Exclude<SalesSortField, 'default'>) {
+    if (sortField !== field) {
+      setSortField(field);
+      setSortDirection(field === 'cliente' || field === 'estado' ? 'asc' : 'desc');
+    } else if (sortDirection === 'asc') {
+      setSortDirection('desc');
+    } else {
+      setSortField('default');
+    }
+  }
+
+  function renderSortIcon(field: Exclude<SalesSortField, 'default'>) {
+    if (sortField !== field) {
+      return <ArrowUpDown className="h-3.5 w-3.5 opacity-45" aria-hidden="true" />;
+    }
+    return sortDirection === 'asc' ? (
+      <ArrowUp className="h-3.5 w-3.5 text-[#1B4332]" aria-hidden="true" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 text-[#1B4332]" aria-hidden="true" />
+    );
+  }
 
   function handleExportSalesCsv() {
     const dateSlug = new Date().toISOString().slice(0, 10);
     triggerTextDownload(
-      `folio-sur-ventas-${dateSlug}.csv`,
+      `nota-al-pie-ventas-${dateSlug}.csv`,
       buildSalesCsv(filteredSales),
       'text/csv;charset=utf-8;'
     );
@@ -66,7 +105,7 @@ export function SalesHistoryView({
   function handleExportSalesJson() {
     const dateSlug = new Date().toISOString().slice(0, 10);
     triggerTextDownload(
-      `folio-sur-ventas-${dateSlug}.json`,
+      `nota-al-pie-ventas-${dateSlug}.json`,
       buildSalesJson(filteredSales),
       'application/json;charset=utf-8;'
     );
@@ -113,6 +152,14 @@ export function SalesHistoryView({
           Historial de Ventas y Pedidos
         </h1>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPickupScannerOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B4332] px-3 py-2 text-xs font-medium text-white hover:bg-[#143326] whitespace-nowrap shrink-0"
+          >
+            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+            Escanear QR retiro
+          </button>
           <button
             type="button"
             onClick={handleExportSalesCsv}
@@ -219,12 +266,48 @@ export function SalesHistoryView({
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-[#E7E5E0] text-xs text-[#57534E]">
-                <th className="px-4 py-3 font-medium">Orden</th>
-                <th className="px-4 py-3 font-medium">Cliente</th>
+                <th className="px-4 py-3 font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('id')}
+                    className="inline-flex items-center gap-1 hover:text-[#141413]"
+                  >
+                    <span>Orden</span>
+                    {renderSortIcon('id')}
+                  </button>
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('cliente')}
+                    className="inline-flex items-center gap-1 hover:text-[#141413]"
+                  >
+                    <span>Cliente</span>
+                    {renderSortIcon('cliente')}
+                  </button>
+                </th>
                 <th className="px-4 py-3 font-medium">Detalle de artículos</th>
                 <th className="px-4 py-3 font-medium">Canal / Pago</th>
-                <th className="px-4 py-3 font-medium">Estado</th>
-                <th className="px-4 py-3 text-right font-medium">Total</th>
+                <th className="px-4 py-3 font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('estado')}
+                    className="inline-flex items-center gap-1 hover:text-[#141413]"
+                  >
+                    <span>Estado</span>
+                    {renderSortIcon('estado')}
+                  </button>
+                </th>
+                <th className="px-4 py-3 text-right font-medium">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('total')}
+                    className="inline-flex items-center justify-end gap-1 hover:text-[#141413]"
+                  >
+                    <span>Total</span>
+                    {renderSortIcon('total')}
+                  </button>
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E7E5E0]">
@@ -261,11 +344,9 @@ export function SalesHistoryView({
                       </p>
                     </td>
                     <td className="px-4 py-3">
-                      <label htmlFor={`sale-status-${sale.id}`} className="sr-only">
-                        Estado de orden #{sale.id}
-                      </label>
                       <select
                         id={`sale-status-${sale.id}`}
+                        aria-label={`Estado de orden #${sale.id}`}
                         value={sale.estado}
                         disabled={busySaleId === sale.id}
                         onChange={(e) => handleSaleStatusChange(sale.id, e.target.value)}
@@ -300,6 +381,102 @@ export function SalesHistoryView({
           />
         </div>
       </section>
+
+      <QrScannerModal
+        open={pickupScannerOpen}
+        title="Validar retiro por QR"
+        subtitle="Escaneá el comprobante QR del cliente o ingresá el número de orden (#ID) para confirmar la entrega."
+        placeholder="Ej. #14 o URL con ?orden=14"
+        onClose={() => setPickupScannerOpen(false)}
+        renderResult={(target, _rawText, clearResult) => {
+          if (target.kind !== 'order') {
+            return (
+              <div className="space-y-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]">
+                <p>El código leído corresponde a un artículo ({target.code}), no a un comprobante de compra.</p>
+                <button
+                  type="button"
+                  onClick={clearResult}
+                  className="rounded-lg border border-[#D6D3CD] bg-white px-3 py-1.5 text-xs font-medium text-[#141413]"
+                >
+                  Escanear otro código
+                </button>
+              </div>
+            );
+          }
+
+          const sale = sales.find((s) => s.id === target.orderId);
+          if (!sale) {
+            return (
+              <div className="space-y-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]">
+                <p>No encontramos la compra #{target.orderId} en el historial actual.</p>
+                <button
+                  type="button"
+                  onClick={clearResult}
+                  className="rounded-lg border border-[#D6D3CD] bg-white px-3 py-1.5 text-xs font-medium text-[#141413]"
+                >
+                  Intentar con otro código
+                </button>
+              </div>
+            );
+          }
+
+          return (
+            <div className="space-y-4 rounded-xl border border-[#E7E5E0] bg-white p-4">
+              <div className="flex items-start justify-between gap-2 border-b border-[#E7E5E0] pb-3">
+                <div>
+                  <p className="font-mono text-xs text-[#57534E]">Compra #{sale.id}</p>
+                  <p className="mt-0.5 font-display text-lg font-semibold text-[#141413]">
+                    {sale.cliente_nombre}
+                  </p>
+                  <p className="text-xs text-[#57534E]">{sale.cliente_email}</p>
+                </div>
+                <span className="rounded-md bg-[#F2F6F3] px-2.5 py-1 text-xs font-medium text-[#1B4332]">
+                  {sale.estado}
+                </span>
+              </div>
+
+              <div className="space-y-1 text-xs text-[#292524]">
+                {sale.items.map((item) => (
+                  <div key={item.id} className="flex justify-between">
+                    <span>
+                      {item.cantidad}x {item.libro_titulo}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {formatCurrency(item.precio_unitario * item.cantidad)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between border-t border-[#E7E5E0] pt-3 text-sm font-semibold">
+                <span>Total ({sale.metodo_pago})</span>
+                <span className="font-mono tabular-nums">{formatCurrency(sale.total)}</span>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={clearResult}
+                  className="rounded-lg border border-[#D6D3CD] bg-white px-3 py-2 text-xs font-medium text-[#141413] hover:bg-[#EFECE5]"
+                >
+                  Escanear otro
+                </button>
+                {sale.estado !== 'Entregada' && sale.estado !== 'Cancelada' && (
+                  <button
+                    type="button"
+                    disabled={busySaleId === sale.id}
+                    onClick={() => handleSaleStatusChange(sale.id, 'Entregada')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#1B4332] px-4 py-2 text-xs font-medium text-white hover:bg-[#143326] disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    {busySaleId === sale.id ? 'Actualizando...' : 'Marcar Entregada'}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        }}
+      />
 
       {/* Customer Requests (Pedidos por Encargo) */}
       <section className="space-y-3 border-t border-[#E7E5E0] pt-8">
@@ -349,11 +526,9 @@ export function SalesHistoryView({
                       {order.cantidad}
                     </td>
                     <td className="px-4 py-3">
-                      <label htmlFor={`order-status-${order.id}`} className="sr-only">
-                        Estado de pedido #{order.id}
-                      </label>
                       <select
                         id={`order-status-${order.id}`}
+                        aria-label={`Estado de pedido #${order.id}`}
                         value={order.estado}
                         disabled={busyOrderId === order.id}
                         onChange={(e) => handleOrderStatusChange(order.id, e.target.value)}
